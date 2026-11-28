@@ -25,6 +25,8 @@ from .deck_preview import (
     _revision,
     _shape_elements,
     _shape_kind,
+    is_owned_office_app,
+    quit_owned_office_app,
 )
 from .deck_parts import assemble_native_assets
 from .templates import ConversionError
@@ -463,9 +465,11 @@ def _make_template_page(
             ("KWPP.Application", "WPS 演示"), ("PowerPoint.Application", "PowerPoint"),
         )):
             app = None
+            owned = False
             document = None
             try:
                 app = DispatchEx(program)
+                owned = is_owned_office_app(app, pythoncom.com_error)
                 working = directory / f"template-{index}.pptx"
                 base = directory / f"base-{index}.pptx"
                 shutil.copyfile(template, working)
@@ -483,6 +487,9 @@ def _make_template_page(
                     with suppress(pythoncom.com_error):
                         document.Close()
                 document = None
+                # 只退出自建实例；PowerPoint 可能复用用户已打开的窗口，不能无条件退出。
+                if app is not None:
+                    quit_owned_office_app(app, owned, pythoncom.com_error)
                 app = None
     finally:
         pythoncom.CoUninitialize()

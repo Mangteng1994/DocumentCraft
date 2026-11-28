@@ -435,6 +435,40 @@ def _export_png(app: Any, source: Path, slide: dict, directory: Path, com_error:
                 presentation.Close()
 
 
+def is_owned_office_app(app: Any, com_error: type[Exception]) -> bool:
+    """判断刚取得的演示应用实例是否由本进程新建，可在用完后退出。
+
+    PowerPoint 是单实例程序，DispatchEx 会挂接到用户已打开的窗口；
+    WPS 不同版本的行为也不一致。只有隐藏且没有任何打开文稿的实例才视为自建，
+    任何探测失败都按「用户的实例」处理，宁可残留后台进程也不关闭用户的窗口。
+    """
+    try:
+        visible = bool(app.Visible)
+        open_count = int(app.Presentations.Count)
+    except (com_error, AttributeError, TypeError, ValueError):
+        return False
+    if visible:
+        return False
+    return open_count == 0
+
+
+def quit_owned_office_app(app: Any, owned: bool, com_error: type[Exception]) -> None:
+    """退出自建的演示应用实例，释放其对源稿和模板的文件句柄。
+
+    退出前再次确认没有打开的文稿，避免期间用户经同一实例打开了文件。
+    """
+    if not owned:
+        return
+    try:
+        remaining = int(app.Presentations.Count)
+    except (com_error, AttributeError, TypeError, ValueError):
+        return
+    if remaining != 0:
+        return
+    with suppress(com_error, AttributeError):
+        app.Quit()
+
+
 def _render_slide(source: Path, slide: dict) -> tuple[str | None, str]:
     """优先使用 WPS 演示，失败时尝试本机 PowerPoint。"""
     if os.name != "nt":
@@ -449,14 +483,24 @@ def _render_slide(source: Path, slide: dict) -> tuple[str | None, str]:
     pythoncom.CoInitialize()
     try:
         for program in ("KWPP.Application", "PowerPoint.Application"):
+            app = None
+            owned = False
             try:
                 app = DispatchEx(program)
+                owned = is_owned_office_app(app, pythoncom.com_error)
                 with TemporaryDirectory(prefix="documentcraft-slide-") as folder:
-                    return _export_png(app, source, slide, Path(folder), pythoncom.com_error), ""
+                    folder_path = Path(folder)
+                    image = _export_png(app, source, slide, folder_path, pythoncom.com_error)
+                    return image, ""
             except ConversionError as error:
                 warning = str(error)
             except (pythoncom.com_error, AttributeError, OSError):
                 continue
+            finally:
+                # 每轮单独清理：WPS 失败转用 PowerPoint 时，不留下上一轮自建的实例。
+                if app is not None:
+                    quit_owned_office_app(app, owned, pythoncom.com_error)
+                app = None
     finally:
         pythoncom.CoUninitialize()
     return None, warning

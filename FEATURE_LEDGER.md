@@ -85,13 +85,10 @@
 
 ## Should
 
-| ID | 功能 | 验收条件 | 状态 |
+| ID | 功能 | 验收条件 | 状态与实现 |
 | --- | --- | --- | --- |
 | DC-062 | 科研配图分阶段模型与视觉复核 | 规划、单图和视觉复核可使用同一连接下的不同模型；视觉复核默认关闭，开启后最多两轮，修订失败可保留原预览 | 已实现 · `figure_workflow.py`、`ai.py`、`siwc.py`、`editor/src/features/figures/workflow.tsx`、`FigureSettings.tsx`；模拟接口核对了视觉复核的图片和取证载荷，真实模型未测试 |
 | DC-063 | 自动检查与更新 | 启动时与之后每 6 小时检查本仓库 GitHub 最新正式 Release（预发布不拉取），间隔以上次检查时间计算，重启不重复请求；发现新版本后默认自动下载，状态栏右侧提示，由用户点击「重启并安装」，不自动关闭程序；「设置 → 关于与更新」显示当前版本、上次检查时间，可手动检查，可分别关闭自动检查与自动下载，显示新版本说明与下载进度；安装包经 minisign 签名校验；有未保存页签时先询问，有 docflow 任务时拒绝安装；网络失败只在设置页显示，下个周期重试；开发模式不自动检查 | 已实现并已发布 0.3.0（待 0.3.1 验证完整更新流程）· `editor/src/features/updater/`、`settings/schema.ts` 的 `update`、`src-tauri/src/docflow.rs` 的 `docflow_active`、`tauri.conf.json` 的 `plugins.updater`、`scripts/publish-release.ps1`、`scripts/build-release.ps1`；已核对：仓库已公开；MSVC 工具链编译通过并生成签名安装包；`v0.3.0` Release 已发布，匿名访问 `releases/latest/download/latest.json` 返回 200 且内容与本地一致，签名密钥 ID 与配置的公钥一致（4A7445FF4D67F92A）。未验证：在已安装的 0.3.0 上检查、下载并安装更新的完整流程（需要发布更高版本 0.3.1 后实测）；0.2.9 及更早的安装没有更新功能，必须手动安装一次 |
-
-| ID | 功能 | 验收条件 | 状态与实现 |
-| --- | --- | --- | --- |
 | DC-005 | 预检查和机器可读结果 | 报告模板锚点异常、缺失图片和转换错误，提供 JSON 输出 | 已实现 · `--check`、`--json`；图像支持本地文件 |
 | DC-006 | 完整模板目录更新 | 请求编辑器在打开时更新域 | 已实现 · 写入 `w:updateFields`，实际更新取决于 Word/WPS |
 | DC-013 | 脚注资源保真 | 两种模板模式保留脚注、外部链接和本地图像，脚注引用指向输出包内正确的资源 | 样例已验收 · `core/src/documentcraft/templates.py` |
@@ -114,13 +111,15 @@
 
 ## DC-019 范围与界面交接
 
-- 0730 第 2 页目录回归：同页选取的编号、文字等对象应保留相对位置和比例，跨页素材另行分区；导出页清理未使用的正文与标题占位符。已实现并打包至独立测试版 0.4.5-deck.3。已核对用户导出文件中的散排及残留占位符，修复后未在 WPS 实测。
+### 范围与优先级
 
 - Must 的验收场景：从旧稿 A 选一张保留裁剪的装置图，从旧稿 B 取一张表，加上 Markdown 新结论，按单位模板导出。WPS 中可以改表格和结论。另用旧页验证替换一张图并保留其余排版，整页沿用则核对背景、母版、备注和动画。
 - 旧文字复用属于 Must。当前页可点选原文本框，取内容到 Markdown 时保留文字和段落，带格式加入时保留为可在 WPS 编辑的原生文本对象。新页可混排两种文字和既有素材。入口位于 `DeckSourcePreview.tsx`，文本选择及追加由 `useDeckSourcePicker.ts`、`deckDraft.ts` 处理。`deck_preview.py` 提取文字并定位源版式占位符，`deck_parts.py` 将原生文字对象带到新页，保留显式文字格式并解析可继承的源样式。代码已接入，待实机试用。
 - Should：历史库缩略图浏览、预览缓存与导出时可选 DC-073 媒体压缩。当前选中页的预览与素材点选属于 Must。
 - Could：保存手调坐标、保留手调结果的增量生成、溢出检查和少量画布操作。首版在 WPS 精修交付稿。
-- 兼容性验证：用真实大稿中的视频页、图表或 SmartArt 页及多组合形状页比较直接插页与单页缓存。分别记录首次选页、首次导出和再次导出的耗时、峰值内存、缓存占用和最终文件大小，在最终 PPTX 核对文字和图表编辑、动画和视频播放以及版式。另验证对象复制；采用快照时向用户标明以图片插入。用真实单位模板确认适用版式和占位符。
+
+### 界面与实现位置
+
 - 界面入口：左侧功能区「组汇报」打开当前新页草稿；工作区 SearchView 的 PPTX 正文命中直接打开旧页预览，显示文件名、页码、页标题和命中片段。可预览、点选素材、加入当前新页、查看来源页及移除素材。草稿窗口新增单位 PPTX 模板选择与「导出 PPTX」入口，显示核对来源、套模板、逐项复制、保存与检查的进度。
 - UI 交接：`editor/src/features/deck/DeckSourcePreview.tsx` 承载旧页预览，`DeckSlideView.tsx` 渲染选区和可键盘操作的素材清单，`DeckDraftDialog.tsx` 复用 Dialog 和 PopupMenu。局部样式在 `deck.css`，设计值复用现有令牌。搜索入口沿用 `editor/src/sidebar/SearchView.tsx`，`editor/src/App.tsx` 连接功能区和预览入口。展示通过 props 或 hooks 取数据，新增设计值仍统一在 `tokens.css` 与 `tokens.ts` 定义。
 - 逐页搜索基础：`editor/src-tauri/src/extract.rs` 按主文稿页序读取幻灯片 XML，提取页 ID、标题和正文。`textindex.rs` 使旧 PPTX 缓存按新格式重建，并允许超过 200 MB 的 PPTX 参与索引。`workspace.rs` 与 `editor/src/backend.ts` 为搜索结果提供结构化的页码、ID 和标题。
@@ -128,11 +127,18 @@
 - 草稿数据由 `editor/src/features/deck/deckDraft.ts` 按工作区保存，包括选定的模板；`deckSource.ts` 负责预览与演示软件任务排队，`useDeckSourcePicker.ts` 负责选中、去重及引用变动提示。`useDeckExport.ts` 负责文件对话框、sidecar 调用和导出状态，`DeckDraftDialog.tsx` 通过该 hook 展示。
 - 单页导出：`docflow deck-export` → `core/src/documentcraft/deck_export.py`。按源页 ID、形状 ID 和指纹复核引用，用 WPS 或 PowerPoint 在单位模板副本上生成单页。Pandoc 将 Markdown 正文转换为可编辑的文本。兼容缺少占位符的版式，在当前版式内补原生文本框。仅清理副本母版中与新标题冲突的示例标题，宽表格占用整行，按位置缩放表格网格、单元格文字和图表文字。
 - 素材封装：`core/src/documentcraft/deck_parts.py` 按关系流式迁移原生图片、图表、内嵌工作簿、表格及兼容组合，生成独立对象 ID 和包内关系。WPS 生成模板页，无须通过系统剪贴板复制旧表，也无须用 WPS 打开旧素材文件。`deck_chart.py` 仅在数据唯一匹配时把固定数值系列绑定至同值的内嵌工作簿区域。导出核对版式、原生对象和工作簿，保护已有文件。
+
+### 验收与待验证
+
 - 2026-11-26 实机验收通过。用指定的《高速公路改扩建数智建管关键技术研究-汇报版0730.pptx》（1.55 GB）作单位模板，也从该旧稿第 56 页取图片、第 37 页取 5×8 表格，从《招商积余(001914)投资分析课件.pptx》第 4 页取原生图表，加入两行 Markdown 正文。WPS 演示 12.1.0.29670 打开仅一页，版式为「标题和内容」。在 WPS 中修改内嵌工作簿 B2 和表格左上角，保存并关闭重开，确认图表缓存随工作簿更新、表格保持 5×8 且单元格内容持久化，图片及新页文本均在。对重开页导出 1280×720 PNG，核对标题、图片、图表和整张表格均在页面内。成果在本机 `out/deck-wps-acceptance/`。
 - 实测修复：`deck_preview.py` 处理 WPS 按幻灯片 ID 返回空对象，按当前页码回取并核对 ID；原系统剪贴板流程在本机触发 WPS 表格复制及 OLE 崩溃，已由原生对象封装替代。修复自定义版式缺占位符、示例标题重叠和宽表溢出，以及图表固定序列在修改工作簿后不刷新。针对性回归见 `core/tests/test_deck_office.py`，通过 7 项。实机验收覆盖导出 sidecar 和 WPS 编辑重开；桌面入口点击、多页页序、整页复用和以旧页为底替换待后续验收。
+- 0730 第 2 页目录回归：同页选取的编号、文字等对象应保留相对位置和比例，跨页素材另行分区；导出页清理未使用的正文与标题占位符。已实现并打包至独立测试版 0.4.5-deck.3。已核对用户导出文件中的散排及残留占位符，修复后未在 WPS 实测。
+- 2026-11-28 演示软件进程清理：`deck_preview.py` 的 `is_owned_office_app`、`quit_owned_office_app` 只退出本次新建的隐藏实例（取得时不可见且无打开文稿，退出前再次确认无文稿），用户已打开的 WPS 或 PowerPoint 窗口不退出。单页预览在 WPS 失败转用 PowerPoint 时逐轮清理；`deck_export.py` 生成模板页后同样退出自建实例，释放源稿与模板的文件句柄。已实现，未测试。
+- 兼容性验证：用真实大稿中的视频页、图表或 SmartArt 页及多组合形状页比较直接插页与单页缓存。分别记录首次选页、首次导出和再次导出的耗时、峰值内存、缓存占用和最终文件大小，在最终 PPTX 核对文字和图表编辑、动画和视频播放以及版式。另验证对象复制；采用快照时向用户标明以图片插入。用真实单位模板确认适用版式和占位符。
+
+### 本地试用包
 
 - 2026-11-26 Windows x64 本地试用包：DocumentCraft PPT Test 0.4.5-deck.1，独立安装标识 app.documentcraft.editor.ppttest，使用独立应用设置，关闭正式更新端点与更新签名产物。安装包位于 `out/deck-test-build/DocumentCraft-PPT-Test_0.4.5-deck.1_x64-setup.exe`（130.17 MiB）。生产前端、MSVC Release、PyInstaller 和 NSIS 构建通过。解包确认编辑器、内置 Word 模板及最新 sidecar 均在，sidecar 的 SHA-256 与构建产物一致。仅提供本地安装包，本轮未安装或运行功能测试。
-
 - 旧文字复用已打进 Windows x64 本地试用包 0.4.5-deck.2，沿用 PPT 测试版的独立安装标识。安装包位于 `out/deck-test-build/DocumentCraft-PPT-Test_0.4.5-deck.2_x64-setup.exe`（130.50 MiB）。前端类型检查、生产构建、MSVC Release、PyInstaller 和 NSIS 构建通过。解包确认 sidecar 与当前构建副本的 SHA-256 一致，本轮未运行 WPS 或桌面功能测试。
 
 ## DC-023 Spike 验收
