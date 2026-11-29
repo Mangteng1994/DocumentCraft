@@ -36,7 +36,7 @@
 | DC-033 | 编辑器批注 | 选中正文添加批注，侧栏列出并定位；批注按原文与前后文锚定，编辑后重新定位，无法定位的标记为待定位；本地和 Windows 网络共享上的批注均可保存、重开读取；首次右键添加即打开草稿，面板保持在窗口范围内，窄窗口以悬浮方式显示；数据沿用 `.documentcraft/reader-spike.sqlite3` | 基础功能此前已验收（CLI 实跑 + 模拟 IPC）。网络共享读取及侧栏修复已实现并重新打包 0.4.5 · `editor_api.py`、`cli.py`、`EditorContextMenu.tsx`、`CommentsPanel.tsx`、`app.css`；构建通过，网络共享和原生界面未测试 |
 | DC-034 | Copilot 工作区整理 | 交互对应 Obsidian Copilot 的 Quick Chat：流式回答与停止；当前笔记、选区、[[笔记]] 与 + / @ 添加的上下文；/ 命令；对话与工作区检索两种模式；消息复制、编辑、插入或替换、重新生成、删除；对话自动保存与历史；AI 连接沿用已有配置 | 已验收（模拟 IPC） · `editor/src/features/copilot/`、`docflow chat`；流式对话经本地假 API 实跑，真实 AI 服务未请求 |
 | DC-035 | 编辑器内科研配图 | 从「设置 → 科研流程图」对当前文档或选定报告发起配图分析，可保存绘图风格，确认外发后预览并选择回插 | 已实现 · `editor/src/features/settings/FigureSettings.tsx` → `docflow illustrate --stage`；已核对原生设置、选报告和发送确认窗口，见 DC-061 |
-| DC-036 | 编辑器 AI 设置 | 兼容 API 与 ChatGPT 套餐两种连接；登录、取消、退出、模型和推理强度选择并保存；API Key 仅保留在当前会话 | 部分验收 · 移入「设置 → AI 连接」`editor/src/features/settings/AIConnectionSettings.tsx`；登录、取消与模型读取未执行 |
+| DC-036 | 编辑器 AI 设置 | 兼容 API 与 ChatGPT 套餐两种连接；登录、取消、退出、模型和推理强度选择并保存；API Key 加密保存在本机设置里（Windows 用 DPAPI），下次启动自动沿用，可单独删除 | 已实现 · 移入「设置 → AI 连接」`editor/src/features/settings/AIConnectionSettings.tsx`；docflow 侧见 `core/src/documentcraft/ai.py` 的 `protect_secret`/`unprotect_secret` 与 `editor_api.py` 的 `ai_status`/`save_ai_settings`；ChatGPT 套餐登录、取消与模型读取未执行 |
 | DC-037 | Python sidecar JSON 接口 | `docflow` 为编辑器提供 notes、share、illustrate、assistant、ai 子命令，统一 JSON 输出与非零失败码 | 已验收 · `editor_api.py`、`cli.py`；notes、share、md-to-word、assistant search、ai status 实跑 |
 | DC-040 | 目录约定 | 按 AGENTS.md「目录约定」划分 editor/、core/、scripts/、out/、local/；构建产物只写入 out/，私有资料在 local/ | 已实现 · AGENTS.md；Python 与 Rust 测试在新路径下通过 |
 | DC-041 | Obsidian 配色与布局 | 浅色、深色两套 Obsidian 默认主题配色，可跟随系统；Ribbon、左右侧栏、视图标题和状态栏布局参照 Obsidian | 已验收（模拟 IPC） · `editor/src/styles/tokens.css`、`settings/theme.ts` |
@@ -445,3 +445,19 @@ foreach ($step in 'save','reopen','style','full','skip','plain') {
   4. 空页让整册导出整体失败：`deck_book.py` 的 `_check_book` 只要某页有元素却没写出对象就报错，「只有空文字框或未填版位」的页会把整册卡住。新增 `_page_is_visible` 判断可见内容，空白页照常导出并在 `warnings` 里逐页列出；`_build_book` 同步给出「第 N 页还没有内容，导出为空白页。」；`DeckWorkbench` 增加这些提示的显示（`.dc-deck-warnings`）。
 - 验收：`test_deck_book` 18 项通过（新增 4 项页面可见性：空文字框/有文字/旧稿素材/未填版位）；`pnpm typecheck`、`pnpm build` 通过；GUI 导出 5 页成功，界面显示「已导出 5 页、4 个对象（WPS 演示）。」并列出 4 条空白页提示；导出文件 `out/measure/smoke/gui-export.pptx`（63740 字节）核对到第 1 页 2 个 `sp` 且文字正确、其余 4 页无对象。
 - 未测试：PowerPoint 引擎路径；AI 真实补全（本机未配置账号）；整册导出为独立 HTML 文件；`.dcdeck` 在文件树里点击打开（后端已放行，尚未逐项点验）。
+
+
+## 2026-11-29 API Key 持久化与整册 AI 补全的真实链路（DC-036、DC-091，Must）
+
+- 目的：API Key 原先只存在内存里，关掉应用要重新输入；同时「AI 补全本页」在真实模型上直接失败。
+- API Key 持久化：
+  - 核心：`core/src/documentcraft/ai.py` 新增 `protect_secret`/`unprotect_secret`，Windows 走 `win32crypt.CryptProtectData` 并用 `dpapi:` 前缀标记，缺 pywin32 时退回 `plain:`+Base64（宁可写明是明文，也不假装加密）；设置文件仍是 `%LOCALAPPDATA%\DocumentCraft\ai-settings.json`。
+  - 接口：`editor_api.py` 的 `save_ai_settings` 接受 `api_key` 字段（传入即加密写入，传空串即删除，缺省保持原值），`ai_settings` 按「环境变量 > 已保存的 Key」取值，`ai_status` 增加 `saved_key` 布尔值且不回传明文。
+  - 界面：`AIConnectionSettings.tsx` 不再从内存回显 Key，输入框留空表示沿用原值，提示按「环境变量 / 已保存 / 未保存」三种状态显示，并新增「删除已保存的 Key」。
+- 整册 AI 补全：`deckAi.ts` 原来只认 `{"items":[...]}`，真实模型常回纯文本条目导致整页失败。现在逐层找对象数组（含 `items`/`slots`/`results` 等包装与裸数组），漏 id 时按内容类型落到本页未填版位，只有一个版位时直接把纯文本收为内容；`accepted` 改为生成即采用，`deckSummary` 的「待补」只数没有 AI 结果的版位。
+- 验收（本机 195 MB 样例稿、本机配置的 AI 端点）：
+  - 单测：`test_ai_key_store` 7 项通过（加密落盘、状态只给布尔、保留原值、空串清除、环境变量优先、坏密文容错、明文前缀往返）；全量 `discover` 55 项仍只有此前 5 个无关失败。
+  - 命令行：`docflow ai save` 后设置文件里只有 `dpapi:…` 密文，`docflow ai status` 的 `saved_key` 为真，`docflow chat` 能正常流式返回。
+  - 界面：真实窗口里「设置 → AI 连接」显示「已加密保存在本机设置里，下次启动自动沿用；留空保持原值，填入新值则替换。」与「删除已保存的 Key」；工作台点「AI 补全本页」经确认对话框后写入 3 条 AI 要点，页头统计变为「旧稿 0 · 新写 2 · 待补 0 · AI 1」。
+  - `pnpm typecheck`、`pnpm build` 通过。
+- 未测试：ChatGPT 套餐登录与模型列表；PowerPoint 引擎路径；整册导出为独立 HTML 文件。

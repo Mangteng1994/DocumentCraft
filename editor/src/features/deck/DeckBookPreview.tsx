@@ -22,7 +22,7 @@ export function DeckBookPreview({ deck, onClose }: DeckBookPreviewProps) {
       <header className="dc-deck-workbench-bar">
         <h2 className="dc-deck-workbench-title">{deck.title || "未命名汇报"}</h2>
         <span className="dc-deck-workbench-meta">
-          {summary.pages} 页 · 旧稿 {summary.sources} · 新写 {summary.text} · 待补 {summary.slots + summary.aiPending}
+          {summary.pages} 页 · 旧稿 {summary.sources} · 新写 {summary.text} · 待补 {summary.slots}
         </span>
         <span className="dc-ribbon-spacer" />
         <span className="dc-deck-canvas-hint">{Math.round(css.width)} × {Math.round(css.height)} px</span>

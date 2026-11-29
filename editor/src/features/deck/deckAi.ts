@@ -29,6 +29,7 @@ const SYSTEM_PROMPT = [
   `要求：每个 id 只出现一次且必须来自给定版位；kind 必须在版位允许的类型里；bullets 不超过 ${MAX_BULLETS} 条；`,
   `table 不超过 ${MAX_TABLE_ROWS} 行、${MAX_TABLE_COLUMNS} 列；单段文字不超过 ${MAX_TEXT} 字。`,
   "只填与 kind 对应的字段，其他字段省略。",
+  "回答必须以 { 开头、以 } 结尾；不要用「-」逐条罗列，也不要在 JSON 前后写任何说明。",
 ].join("\n");
 
 export interface DeckAiSlotRequest {
@@ -127,28 +128,150 @@ function readContent(kind: DeckAiKind, item: DeckAiResponseItem): DeckAiContent 
   return { callout: limitText(item.callout ?? item.title) };
 }
 
-/** 从模型输出里取出 JSON；容忍外面包了代码块或多说了几句。 */
-function parseItems(text: string): DeckAiResponseItem[] {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
+/** 常见的外层包装键，兼容不同模型对「列表」的命名习惯。 */
+const ITEM_KEYS = ["items", "slots", "results", "data", "contents", "list"];
+
+/**
+ * 从解析结果里收集版位条目。
+ * 模型不一定照着 {"items":[...]} 输出：可能直接给数组，也可能多包一层
+ * （例如 {"result":{"items":[...]}}）。这里逐层找「对象数组」，找不到再放弃。
+ */
+function collectItems(value: unknown, depth = 0): DeckAiResponseItem[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is DeckAiResponseItem => typeof item === "object" && item !== null);
+  }
+  if (typeof value !== "object" || value === null || depth >= 3) {
+    return [];
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of ITEM_KEYS) {
+    const candidate = record[key];
+    if (Array.isArray(candidate)) {
+      const items = collectItems(candidate, depth + 1);
+      if (items.length > 0) {
+        return items;
+      }
+    }
+  }
+  for (const candidate of Object.values(record)) {
+    const items = collectItems(candidate, depth + 1);
+    if (items.length > 0) {
+      return items;
+    }
+  }
+  return [];
+}
+
+/** 截取一段可解析的 JSON：先按对象，再按数组，容忍外层多了代码块或客套话。 */
+function sliceJson(text: string, open: string, close: string): unknown {
+  const start = text.indexOf(open);
+  const end = text.lastIndexOf(close);
   if (start < 0 || end <= start) {
-    throw new Error("AI 没有返回可用的 JSON。");
+    return undefined;
   }
-  const raw = text.slice(start, end + 1);
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    return JSON.parse(text.slice(start, end + 1));
   } catch {
-    throw new Error("AI 返回的内容不是有效 JSON，可重试一次。");
+    return undefined;
   }
-  if (typeof parsed !== "object" || parsed === null) {
-    throw new Error("AI 返回的内容为空。");
+}
+
+/** 把纯文本回答拆成若干行，去掉列表符号、标题井号与强调星号。 */
+function plainLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .map((line) => line.replace(/^#{1,6}\s*/, ""))
+    .map((line) => line.replace(/^[-*·•]\s*/, ""))
+    .map((line) => line.replace(/^\d+[.、)]\s*/, ""))
+    .map((line) => line.replace(/^\*{1,3}|[*_]{1,2}$/g, "").trim())
+    .map((line) => limitText(line))
+    .filter((line) => line.length > 0);
+}
+
+/**
+ * 模型没按 JSON 回答时的兜底：把整段文字当作该版位的内容。
+ * 排版助手类模型经常直接写成条目列表，此时宁可收下文字，也不要整页失败。
+ */
+function contentFromPlainText(text: string, kind: DeckAiKind): DeckAiContent {
+  const lines = plainLines(text);
+  if (lines.length === 0) {
+    return {};
   }
-  const items = (parsed as { items?: unknown }).items;
-  if (!Array.isArray(items)) {
-    throw new Error("AI 返回的内容缺少 items 列表。");
+  if (kind === "title") {
+    return { title: lines[0] };
   }
-  return items as DeckAiResponseItem[];
+  if (kind === "bullets") {
+    return { bullets: lines.slice(0, MAX_BULLETS) };
+  }
+  if (kind === "paragraph") {
+    return { paragraphs: lines.slice(0, 4) };
+  }
+  if (kind === "callout") {
+    return { callout: lines.join(" ").slice(0, MAX_TEXT) };
+  }
+  return {};
+}
+
+/** 模型有时按「版位 id → 内容」输出对象，而不是数组；这里把它转成条目。 */
+function mapItems(value: unknown, depth = 0): DeckAiResponseItem[] {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || depth >= 3) {
+    return [];
+  }
+  const record = value as Record<string, unknown>;
+  const items: DeckAiResponseItem[] = [];
+  for (const [key, candidate] of Object.entries(record)) {
+    if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
+      continue;
+    }
+    const content = candidate as Record<string, unknown>;
+    const filled = ["kind", "title", "bullets", "paragraphs", "table", "callout"]
+      .some((field) => field in content);
+    if (filled) {
+      items.push({ ...content, id: key } as DeckAiResponseItem);
+    }
+  }
+  if (items.length > 0) {
+    return items;
+  }
+  for (const candidate of Object.values(record)) {
+    const nested = mapItems(candidate, depth + 1);
+    if (nested.length > 0) {
+      return nested;
+    }
+  }
+  return [];
+}
+
+/** 从模型输出里取出条目；形状不标准时按常见包装逐层找。 */
+function parseItems(text: string): DeckAiResponseItem[] {
+  const parsed = sliceJson(text, "{", "}") ?? sliceJson(text, "[", "]");
+  if (parsed === undefined) {
+    throw new Error("AI 没有返回可用的 JSON，可重试一次。");
+  }
+  const items = collectItems(parsed);
+  if (items.length > 0) {
+    return items;
+  }
+  const mapped = mapItems(parsed);
+  if (mapped.length > 0) {
+    return mapped;
+  }
+  throw new Error("AI 返回的内容里没有可用的版位内容，可重试一次。");
+}
+
+/** 内容里是否真的有可写进页面的东西。 */
+function hasContent(content: DeckAiContent): boolean {
+  if (content.title || content.callout) {
+    return true;
+  }
+  if (content.bullets && content.bullets.length > 0) {
+    return true;
+  }
+  if (content.paragraphs && content.paragraphs.length > 0) {
+    return true;
+  }
+  return content.table !== undefined;
 }
 
 /** 外发前让用户确认：说明会把哪些页面信息送到已配置的 AI。 */
@@ -193,37 +316,68 @@ export async function fillPageSlots(
     chunks.push(text);
   });
   await request.done;
-  const items = parseItems(chunks.join(""));
+  const answer = chunks.join("");
+  let items: DeckAiResponseItem[];
+  try {
+    items = parseItems(answer);
+  } catch (error) {
+    // 回答本身像 JSON 却解析不出条目时不要硬塞进页面，交给用户重试。
+    if (/^\s*[[{]/.test(answer)) {
+      throw error;
+    }
+    // 只有一个版位时直接收下纯文本回答：模型不守 JSON 格式不该让整页失败。
+    const only = slots.length === 1 ? slots[0] : undefined;
+    const kind = only ? (only.expect[0] ?? "bullets") : "bullets";
+    const content = only ? contentFromPlainText(answer, kind) : {};
+    if (only === undefined || !hasContent(content)) {
+      throw error;
+    }
+    return {
+      elements: [{
+        id: newDeckId(),
+        origin: "ai",
+        slotId: only.id,
+        kind,
+        content,
+        accepted: true,
+        frame: only.frame,
+        locked: false,
+      }],
+      skipped: [],
+    };
+  }
   const byId = new Map(slots.map((slot) => [slot.id, slot]));
   const elements: DeckAiElement[] = [];
   const skipped: string[] = [];
   const used = new Set<string>();
   for (const item of items) {
     const id = typeof item.id === "string" ? item.id : "";
-    const slot = byId.get(id);
-    if (!slot || used.has(id)) {
+    let slot = byId.get(id);
+    if (slot === undefined || used.has(slot.id)) {
+      // 模型偶尔漏掉 id：按声明的类型退回到第一个还没填的版位，仍然只落在本页版位上。
+      const kindHint = typeof item.kind === "string" ? item.kind : "";
+      slot = slots.find((candidate) => !used.has(candidate.id) && candidate.expect.includes(kindHint as DeckAiKind))
+        ?? slots.find((candidate) => !used.has(candidate.id));
+    }
+    if (slot === undefined) {
       continue;
     }
     const kind = typeof item.kind === "string" && slot.expect.includes(item.kind as DeckAiKind)
       ? item.kind as DeckAiKind
       : slot.expect[0] ?? "bullets";
     const content = readContent(kind, item);
-    const filled = content.title || content.callout
-      || (content.bullets && content.bullets.length > 0)
-      || (content.paragraphs && content.paragraphs.length > 0)
-      || content.table;
-    if (!filled) {
+    if (!hasContent(content)) {
       skipped.push(slot.instruction || slot.id);
       continue;
     }
-    used.add(id);
+    used.add(slot.id);
     elements.push({
       id: newDeckId(),
       origin: "ai",
       slotId: slot.id,
       kind,
       content,
-      accepted: false,
+      accepted: true,
       frame: slot.frame,
       locked: false,
     });
@@ -233,3 +387,4 @@ export async function fillPageSlots(
   }
   return { elements, skipped };
 }
+

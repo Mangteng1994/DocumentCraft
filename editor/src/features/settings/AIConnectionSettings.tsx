@@ -1,7 +1,8 @@
 /**
  * 设置 → AI 连接：兼容 API 或 ChatGPT 套餐。Copilot、科研流程图都使用这里保存的连接。
  *
- * API Key 只存于本次会话内存，调用时经环境变量传给 docflow；也可由 OPENAI_API_KEY 提供。
+ * API Key 写进本机设置文件时由 docflow 加密（Windows 用 DPAPI），下次启动自动沿用；
+ * 已保存的 Key 不再回显，输入框留空即保持原值。也可由 OPENAI_API_KEY 提供。
  * ChatGPT 登录在系统浏览器完成，等待期间可取消（结束 docflow 进程）。
  */
 
@@ -12,14 +13,13 @@ import { Field, StatusLine } from "../../components/Dialog";
 import { EFFORT_LABELS, loadAiStatus, type AiStatus, type ChatGPTModel, type Provider } from "./aiStatus";
 
 export function AIConnectionSettings() {
-  const apiKey = useAppStore((state) => state.apiKey);
   const setApiKey = useAppStore((state) => state.setApiKey);
 
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [provider, setProvider] = useState<Provider>("api");
   const [endpoint, setEndpoint] = useState("");
   const [model, setModel] = useState("");
-  const [keyDraft, setKeyDraft] = useState(apiKey);
+  const [keyDraft, setKeyDraft] = useState("");
   const [models, setModels] = useState<ChatGPTModel[]>([]);
   const [chatgptModel, setChatgptModel] = useState("");
   const [effort, setEffort] = useState("");
@@ -120,25 +120,37 @@ export function AIConnectionSettings() {
     }
   };
 
-  const handleSave = async () => {
+  /**
+   * 保存连接设置。apiKey 传字符串表示要写入或清除（空串）本机保存的 Key，
+   * 不传表示沿用已保存的那份；已保存的 Key 回显在界面上没有意义，只在需要时替换。
+   */
+  const saveConnection = async (apiKey?: string, doneText = "设置已保存。") => {
     setBusy(true);
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         provider,
         endpoint,
         model,
         chatgpt_model: chatgptModel,
         chatgpt_effort: effortChoices.includes(effort) ? effort : "",
       };
+      if (apiKey !== undefined) {
+        payload.api_key = apiKey;
+      }
       await docflow(["ai", "save"], { input: payload });
-      setApiKey(keyDraft.trim());
-      report("设置已保存。");
+      setApiKey(apiKey ?? "");
+      setKeyDraft("");
+      setStatus(await loadAiStatus());
+      report(doneText);
     } catch (error) {
       report(errorText(error), "error");
     } finally {
       setBusy(false);
     }
   };
+
+  const handleSave = () => saveConnection(keyDraft.trim() ? keyDraft.trim() : undefined);
+  const handleClearKey = () => saveConnection("", "已删除本机保存的 API Key。");
 
   const waiting = loginJob !== null;
   return (
@@ -160,8 +172,24 @@ export function AIConnectionSettings() {
           <Field label="模型">
             <input className="dc-input" value={model} onChange={(event) => setModel(event.target.value)} />
           </Field>
-          <Field label="API Key" hint={status?.env_key ? "留空时使用环境变量 OPENAI_API_KEY。" : "仅保存在本次会话中，关闭应用后需重新输入。"}>
-            <input className="dc-input" type="password" autoComplete="off" value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} />
+          <Field
+            label="API Key"
+            hint={
+              status?.env_key
+                ? "留空时使用环境变量 OPENAI_API_KEY。"
+                : status?.saved_key
+                  ? "已加密保存在本机设置里，下次启动自动沿用；留空保持原值，填入新值则替换。"
+                  : "保存后加密写在本机设置里，下次启动自动沿用。"
+            }
+          >
+            <input
+              className="dc-input"
+              type="password"
+              autoComplete="off"
+              placeholder={status?.saved_key ? "已保存（留空保持原值）" : ""}
+              value={keyDraft}
+              onChange={(event) => setKeyDraft(event.target.value)}
+            />
           </Field>
         </>
       ) : (
@@ -217,6 +245,11 @@ export function AIConnectionSettings() {
         <button type="button" className="dc-button is-primary" onClick={() => void handleSave()} disabled={busy || waiting}>
           保存设置
         </button>
+        {provider === "api" && status?.saved_key && (
+          <button type="button" className="dc-button" onClick={() => void handleClearKey()} disabled={busy || waiting}>
+            删除已保存的 Key
+          </button>
+        )}
       </div>
     </div>
   );

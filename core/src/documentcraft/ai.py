@@ -1,5 +1,6 @@
 """科研配图分析与 Copilot 对话的 AI 接口。凭据由 API 设置或官方 ChatGPT 授权管理。"""
 
+import base64
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 import json
@@ -102,6 +103,46 @@ def settings_path() -> Path:
     """返回桌面工作台与阅读器共用的设置文件。"""
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home())
     return base / "DocumentCraft" / "ai-settings.json"
+
+
+PROTECTED_PREFIX = "dpapi:"
+PLAIN_PREFIX = "plain:"
+
+
+def protect_secret(text: str) -> str:
+    """把 API Key 转成可写进设置文件的文本。
+
+    Windows 上用 DPAPI 按当前登录用户加密，换用户或换机器都无法解开；没有 pywin32
+    的开发机退回 Base64 前缀，宁可直接写明是明文，也不假装已加密。
+    """
+    if not text:
+        return ""
+    try:
+        import win32crypt
+    except ImportError:
+        return PLAIN_PREFIX + base64.b64encode(text.encode("utf-8")).decode("ascii")
+    blob = win32crypt.CryptProtectData(text.encode("utf-8"), "DocumentCraft AI Key", None, None, None, 0)
+    return PROTECTED_PREFIX + base64.b64encode(blob).decode("ascii")
+
+
+def unprotect_secret(stored: str) -> str:
+    """还原 protect_secret 写入的文本；缺依赖或密文不可解时返回空串。"""
+    if stored.startswith(PLAIN_PREFIX):
+        try:
+            return base64.b64decode(stored[len(PLAIN_PREFIX) :]).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return ""
+    if not stored.startswith(PROTECTED_PREFIX):
+        return ""
+    try:
+        import win32crypt
+    except ImportError:
+        return ""
+    try:
+        blob = base64.b64decode(stored[len(PROTECTED_PREFIX) :])
+        return win32crypt.CryptUnprotectData(blob, None, None, None, 0)[1].decode("utf-8")
+    except Exception:
+        return ""
 
 
 def _api_target(settings: AISettings) -> tuple[str, str]:

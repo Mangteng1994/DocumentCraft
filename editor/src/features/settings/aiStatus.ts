@@ -14,6 +14,8 @@ export interface AiStatus {
   chatgpt_effort: string;
   account: string | null;
   env_key: boolean;
+  /** 本机设置文件里是否已有加密保存的 API Key。 */
+  saved_key: boolean;
 }
 
 export interface ChatGPTModel {

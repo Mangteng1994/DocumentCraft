@@ -355,7 +355,8 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
         <span className="dc-deck-workbench-path" title={file.path}>{fileName(file.path)}{dirty ? " · 未保存" : ""}</span>
         {summary && (
           <span className="dc-deck-workbench-meta">
-            {summary.pages} 页 · 旧稿 {summary.sources} · 新写 {summary.text} · 待补 {summary.slots + summary.aiPending}
+            {summary.pages} 页 · 旧稿 {summary.sources} · 新写 {summary.text} · 待补 {summary.slots}
+            {summary.ai > 0 ? ` · AI ${summary.ai}` : ""}
           </span>
         )}
         <span className="dc-ribbon-spacer" />

@@ -16,7 +16,14 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .ai import AISettings, DEFAULT_ENDPOINT, DEFAULT_MODEL, settings_path
+from .ai import (
+    AISettings,
+    DEFAULT_ENDPOINT,
+    DEFAULT_MODEL,
+    protect_secret,
+    settings_path,
+    unprotect_secret,
+)
 from .converter import MARKDOWN_FORMAT, TemplateMode, convert, find_pandoc, run_pandoc
 from .review_notes import ReviewNote, paragraph_text
 from .templates import ConversionError
@@ -366,7 +373,11 @@ def _text_value(values: dict, name: str, default: str = "") -> str:
 
 
 def ai_settings() -> AISettings:
-    """按保存的设置和本次进程收到的 API Key 构造连接设置。"""
+    """按保存的设置和本次进程收到的 API Key 构造连接设置。
+
+    Key 优先用编辑器进程经环境变量传来的（用户在设置里刚输入、尚未落盘时仍可用），
+    其次用环境里的 OPENAI_API_KEY，最后才用设置文件里加密保存的那份。
+    """
     values = _saved_values()
     provider = _text_value(values, "provider", "API Key")
     if provider in CHATGPT_PROVIDERS:
@@ -375,7 +386,11 @@ def ai_settings() -> AISettings:
         return AISettings("chatgpt", model=model, reasoning_effort=effort)
     endpoint = _text_value(values, "endpoint", DEFAULT_ENDPOINT)
     model = _text_value(values, "model", DEFAULT_MODEL)
-    key = os.environ.get(API_KEY_ENV, "") or os.environ.get("OPENAI_API_KEY", "")
+    key = (
+        os.environ.get(API_KEY_ENV, "")
+        or os.environ.get("OPENAI_API_KEY", "")
+        or unprotect_secret(_text_value(values, "api_key"))
+    )
     return AISettings("api", endpoint, model, key)
 
 
@@ -394,14 +409,20 @@ def ai_status() -> dict:
         "chatgpt_effort": _text_value(values, "chatgpt_effort"),
         "account": saved_account(),
         "env_key": bool(os.environ.get("OPENAI_API_KEY")),
+        "saved_key": bool(_text_value(values, "api_key")),
     }
 
 
 def save_ai_settings(payload: dict) -> dict:
-    """保存连接设置。API Key 不进入持久化配置。"""
+    """保存连接设置。
+
+    payload 里的 `api_key` 是要保存的新 Key，空字符串表示清除；完全不传表示沿用
+    已保存的 Key。落盘前按 `protect_secret` 加密，回传给编辑器的状态里只给布尔值。
+    """
     provider = payload.get("provider")
     if provider not in {"api", "chatgpt"}:
         raise ConversionError("未知的 AI 连接方式。")
+    previous_key = _text_value(_saved_values(), "api_key")
     values = {
         # 沿用旧桌面版写入的取值，旧版本仍可读取同一设置文件。
         "provider": "Sign in with ChatGPT" if provider == "chatgpt" else "API Key",
@@ -410,6 +431,12 @@ def save_ai_settings(payload: dict) -> dict:
         "chatgpt_model": _text_value(payload, "chatgpt_model").strip(),
         "chatgpt_effort": _text_value(payload, "chatgpt_effort").strip(),
     }
+    if "api_key" in payload:
+        values["api_key"] = protect_secret(_text_value(payload, "api_key").strip())
+    elif previous_key:
+        values["api_key"] = previous_key
+    if not values["api_key"]:
+        values.pop("api_key")
     path = settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:

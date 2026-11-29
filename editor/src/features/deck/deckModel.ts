@@ -88,6 +88,7 @@ export interface DeckAiElement extends DeckElementBase {
   slotId: string;
   kind: DeckAiKind;
   content: DeckAiContent;
+  /** 生成即写入页面并参与导出；预留给后续「否决/重做」流程，目前恒为 true。 */
   accepted: boolean;
 }
 
@@ -525,27 +526,31 @@ export function deckSummary(deck: DeckDocument): {
   pages: number;
   sources: number;
   slots: number;
-  aiPending: number;
+  ai: number;
   text: number;
 } {
   let sources = 0;
   let slots = 0;
-  let aiPending = 0;
+  let ai = 0;
   let text = 0;
   for (const page of deck.pages) {
+    // 已有 AI 结果的版位不再算「待补」，否则同一个位置会被数两遍。
+    const filled = new Set(page.elements
+      .filter((element) => element.origin === "ai")
+      .map((element) => (element as DeckAiElement).slotId));
     for (const element of page.elements) {
       if (element.origin === "source") {
         sources += 1;
       } else if (element.origin === "slot") {
-        slots += 1;
-      } else if (element.origin === "ai") {
-        if (!element.accepted) {
-          aiPending += 1;
+        if (!filled.has(element.id)) {
+          slots += 1;
         }
+      } else if (element.origin === "ai") {
+        ai += 1;
       } else {
         text += 1;
       }
     }
   }
-  return { pages: deck.pages.length, sources, slots, aiPending, text };
+  return { pages: deck.pages.length, sources, slots, ai, text };
 }
