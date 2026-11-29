@@ -92,29 +92,30 @@ class PlacementTest(unittest.TestCase):
 
 class AiTextTest(unittest.TestCase):
     def test_title_is_bold(self):
-        text, bold, size = _ai_text({"kind": "title", "content": {"title": "标题"}})
+        text, bold, size, _ = _ai_text({"kind": "title", "content": {"title": "标题"}})
         self.assertEqual(text, "标题")
         self.assertTrue(bold)
         self.assertEqual(size, 28.0)
 
-    def test_bullets_get_prefix(self):
-        text, bold, _ = _ai_text({"kind": "bullets", "content": {"bullets": ["甲", "乙"]}})
-        self.assertEqual(text, "• 甲\n• 乙")
+    def test_bullets_are_written_without_inline_markers(self):
+        text, bold, _, bullets = _ai_text({"kind": "bullets", "content": {"bullets": ["甲", "乙"]}})
+        self.assertEqual(text, "甲\n乙")
         self.assertFalse(bold)
+        self.assertTrue(bullets)
 
     def test_empty_bullets_stay_empty(self):
-        text, _, _ = _ai_text({"kind": "bullets", "content": {"bullets": ["", "  "]}})
+        text, _, _, _ = _ai_text({"kind": "bullets", "content": {"bullets": ["", "  "]}})
         self.assertEqual(text, "")
 
     def test_table_becomes_pipes(self):
-        text, _, _ = _ai_text({
+        text, _, _, _ = _ai_text({
             "kind": "table",
             "content": {"table": {"header": ["列一", "列二"], "rows": [["甲", "乙"]]}},
         })
         self.assertEqual(text, "列一 | 列二\n甲 | 乙")
 
     def test_unknown_kind_is_empty(self):
-        text, _, _ = _ai_text({"kind": "callout", "content": {}})
+        text, _, _, _ = _ai_text({"kind": "callout", "content": {}})
         self.assertEqual(text, "")
 
 
@@ -175,18 +176,26 @@ class CleanSlideTextTest(unittest.TestCase):
         self.assertEqual(clean_slide_text("面积 2*3 平方米"), "面积 2*3 平方米")
 
     def test_bullets_with_markup_are_cleaned(self):
-        text, _, _ = _ai_text({
+        # 项目符号改由段落格式设置（`_format_bullets`），正文里不再写「• 」，
+        # 这样用户改字时不会连带改掉记号。
+        text, _, _, bullets = _ai_text({
             "kind": "bullets",
             "content": {"bullets": ["**技术融合创新**", "1. 三端协同"]},
         })
-        self.assertEqual(text, "• 技术融合创新\n• 三端协同")
+        self.assertEqual(text, "技术融合创新\n三端协同")
+        self.assertTrue(bullets)
 
     def test_bullet_markers_are_not_doubled(self):
-        text, _, _ = _ai_text({
+        text, _, _, bullets = _ai_text({
             "kind": "bullets",
             "content": {"bullets": ["- 动态数据实时处理"]},
         })
-        self.assertEqual(text, "• 动态数据实时处理")
+        self.assertEqual(text, "动态数据实时处理")
+        self.assertTrue(bullets)
+
+    def test_text_block_has_no_bullets(self):
+        _, _, _, bullets = _ai_text({"kind": "paragraph", "content": {"paragraphs": ["一段说明。"]}})
+        self.assertFalse(bullets)
 
 
 if __name__ == "__main__":

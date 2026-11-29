@@ -88,6 +88,7 @@
 | DC-091 | 旧稿内容三种使用方式 | 从搜索结果预览页取用旧稿对象时：①原位加入——按对象在源页中的相对位置等比居中落到目标页，之后可在画布上继续微调；②画布式排版——画布上直接拖到指定位置并缩放吸附，坐标以 EMU 落在草稿里，导出时按该坐标写入；③版位 + 说明交 AI——先在画布上留出版位并写一句「这里要写什么」与期望内容，再由「设置 → AI 连接」里配置的 AI 补全，结果按版位坐标写成可编辑对象。三种方式可在一册内混用；外发前弹确认框说明会发送哪些页面信息 | 已实现（①②界面与导出均已实测；③逻辑与界面已接，未用真实 AI 账号跑通） · `editor/src/features/deck/useDeckSourcePicker.ts`、`DeckSourcePreview.tsx`、`deckModel.ts` 的 `sourceElementFromAsset`/`inplaceFrame`、`DeckPageCanvas.tsx`、`deckAi.ts`、`DeckWorkbench.tsx` |
 | DC-092 | 整册 PPTX 导出与整册 HTML 预览 | 整册草稿按每页元素坐标导出成一份多页 PPTX：旧稿素材经迷你稿从源稿复制原生对象，新写文字与 AI 内容写成可编辑文本框/真表格，待补而未补的版位不导出，演讲者备注写入备注页；只用模板副本的母版与主题，源文件不被修改，拒绝覆盖已有文件，导出后核对页数与每页对象。同时提供应用内整册预览：按页序渲染全部页面，旧稿页用源页图裁切显示，新写与 AI 页直接渲染 DOM | 已实现并界面实测（GUI 导出 5 页成功、WPS 引擎；应用内整册预览已目视核对） · `core/src/documentcraft/deck_book.py`、`cli.py` 的 `deck-export`（整册载荷）、`core/tests/test_deck_book.py`、`editor/src/features/deck/useDeckBookExport.ts`、`DeckBookPreview.tsx` |
 | DC-093 | AI 文本清洗与版位补全接口 | AI 写进幻灯片的文字必须是可直接上版的内容：Markdown 记号（`**`、`#`、`-` 等）、代码围栏、HTML、Markdown 表格、链接语法与 `\\.` 转义一律去掉；模型自称「根据您提供的指令」「以下是示例框架」「我为您整理了」「版式建议」「如需调整请告知」这类说明性句子整句删除，整块都是这类句子时丢弃该块并记下原因；占位词（`XX`、`某某`、【…】）不删，但要在界面与导出时告警；要点按句截断预算内、去句尾标点。提示词、JSON 容错与清洗只在 docflow 一侧实现（`docflow deck-fill`），前端不再各写一份 | 已实现并命令行实测 · `core/src/documentcraft/deck_text.py`、`deck_fill.py`、`cli.py` 的 `deck-fill`、`core/tests/test_deck_text.py`（夹具 `fixtures/deck_text_cases.json`）、`core/tests/test_deck_fill.py`、`editor/src/features/deck/deckAi.ts` |
+| DC-094 | AI 版位分块落位与字号一致 | 一个版位不再等于一个文本框：AI 返回的内容按块（标题 / 要点 / 段落 / 表格 / 提示框）拆成多个元素，每块的字号、行距、矩形都在 `docflow deck-fill` 里算好并写进草稿（schemaVersion 3 的 `part` 与 `style{fontPt,bold,lineSpacing}`），画布按同一套字号渲染，导出只用 `_fit_text` 守门（低于 14 pt 才缩，容差 2%）。排版口径：单倍行距 = 字号 × 1.2，行距倍数 1.35，块间距为页高 2%，最宽字宽按 CJK 1 em / 拉丁 0.55 em 估算；放不下时不静默截断，标 `overflow` 并在界面提示。验收：单页三块导出后字号与草稿计划完全一致（2800/2000/2000），块矩形与计划差 ≤127 EMU（1/100 pt），要点 4 条为真项目符号（`a:buChar`）而非自动编号，页面无重叠、无裁切。 | Must · 已实现并实测，详见下方 2026-11-29 小节 |
 | DC-019 | 按页组汇报（Markdown 与历史 PPT 素材 → PPTX） | 搜索历史 PPTX，结果显示文件名、第 N 页、页标题及命中片段；按需预览当前页并点选素材，可将多份旧稿的图片、文字、表格或标明为图片的区域快照与新写的内容放入同一张单位模板页；也可整页沿用，或以旧页为底替换单个素材并沿用其位置；可调整页序，显示引用待确认与导出进度。引用保存来源文件、幻灯片 ID、形状 ID（适用时）和内容指纹，旧稿变动后复核，歧义交由用户确认。生成独立 PPTX，保护已有定稿；WPS 打开无需修复，新页文字与表格可编辑，备注进入演讲者备注区，旧页的背景、母版和复杂对象按所选复用方式验收 | Must · 单页导出已用真实单位模板在 WPS 实机验收；多页与整页复用开发中，详见下方 DC-019 交接记录 |
 
 ## Should
@@ -476,3 +477,22 @@ foreach ($step in 'save','reopen','style','full','skip','plain') {
   - 命令行实测（本机配置的 AI 端点）：同一份版位请求，修复前返回带「我为您整理了三条核心创新要点：」「版式建议：…」「如需调整…欢迎告知」「--」等杂质的 9 条内容，修复后返回三条干净要点：「全生命周期BIM协同…」「不中断交通快速施工…」「绿色低碳建造…」，无 Markdown、无元话术。
   - `pnpm typecheck`、`pnpm build` 通过。
 - 未测试：界面里点「AI 补全本页」的回归（本轮只到命令行）；多版位页面的真实模型表现；PowerPoint 引擎路径。
+
+## 2026-11-29 AI 版位分块落位与字号一致（DC-094，Must）
+
+- 目的：用户拿到导出稿后指出 AI 写出的内容「全挤在一个位置、还要手动挪」——一个版位只生成一个文本框、固定字号、导出时还关掉自动调整，交付前必须手工返工。本轮把「一个版位 = 一个框」改成「一个版位 = 若干块，每块一个元素」。
+- 核心实现：
+  - 新增 `core/src/documentcraft/deck_layout.py`：块高与字号估算。`block_height`（按版位宽度逐字符换行估行数）、`block_point`（标题阶梯 28/24/20，正文 20/18/16/14）、`content_frame`（无矩形时按 6% 页边）、`layout_slot`（挑字号 → 超容量降档 → 仍超就按自然高度分配并标 `overflow`）、`apply_layout`（把 `part` / `frame` / `style{fontPt,bold,lineSpacing}` 合并回块）。量字优先 Pillow + 系统字体，退化到 CJK 1 em / 拉丁 0.55 em，两者都乘 1.08 安全系数。
+  - `deck_fill.py` 在返回前调用 `apply_layout`，`deckAi.ts` 一个块一个元素落盘（`part` 递增、`frame` 与 `style` 取自块），schemaVersion 升 3（`DeckAiElement.part/style`、迁移 `upgradeAiBlocks`）。
+  - 画布 `DeckPageCanvas.tsx` 按 `style.fontPt` 渲染（`96/72` 换算成 CSS px），行高按 `lineSpacing × 1.2`；`DeckWorkbench.tsx` 提示「AI 写入了 N 块内容」与溢出计数。
+  - 导出 `deck_book.py`：`_fit_text`（14 pt 底线、2% 容差）、`_apply_text_layout`（左右内边距 3.6 pt、上下 0、只设 `SpaceWithin` 倍数）、`_format_bullets`（`Bullet.Type = 1` 再设 `Character = 8226`）、`_write_textbox` 用 `\r` 分段。
+- COM 实测结论（本机 WPS 演示，`out/measure/smoke/*.py` 留证）：
+  - `TextRange.Text` 里的 `\n` 只算软换行，`Paragraphs().Count` 仍是 1，项目符号与逐段字号落不到每一行；必须用 `\r`。
+  - 行距只能设 `SpaceWithin = 1.35` 且**不能**动 `LineRuleWithin`：先设 `LineRuleWithin = TRUE` 会让 WPS 把 1.35 当磅值（`BoundHeight` 从 97.2 掉到 4.05）。
+  - 1 倍行距的实际字面高度是字号的 1.2 倍（20 pt / 4 行 / 1.35 倍 → 129.6 pt，即每行 1.62 em），排版与画布都按这个口径，导出字号才不会再被压一档。
+  - 只设 `Bullet.Visible` 时 WPS 写出 `a:buAutoNum`（自动编号）；再设 `Bullet.Type = BULLET_UNNUMBERED` 才写出 `a:buChar`。
+- 验收：
+  - 单测：`test_deck_layout` 16 项（块高单调、字号阶梯、三块不重叠且都在版位内、长文降到 14 pt、溢出被标记而非截断）、`test_deck_fill` 16 项、`test_deck_text` 23 条夹具、`test_deck_book` 27 项，四处合计 65 项通过；全量 `discover` 仍只有此前 5 个无关失败。
+  - 导出实测（一页「标题 + 4 条要点 + 一段说明 + 未填版位」，模板为 195 MB 旧稿）：`{"status":"ok","engine":"WPS 演示","pages":1,"elements":3,"warnings":[]}`；三个形状的坐标与草稿计划逐一对应（差 ≤127 EMU），字号 2800/2000/2000 与计划完全一致，要点 `a:buChar` 计数 4、无 `buAutoNum`，未填版位未导出；渲染成 PNG 后目视无重叠、无裁切、无 Markdown 记号。
+  - `pnpm typecheck` 通过。
+- 未测试：界面里点「AI 补全本页」的回归（本轮只到命令行与导出实测）；多版位页面（两个以上版位各出多块）的真实模型表现；PowerPoint 引擎路径；画布与导出在同一页上的像素级对照。

@@ -111,14 +111,26 @@ function TextVisual({ element }: { element: DeckTextElement }) {
   return <div className="dc-deck-text-body">{element.markdown || "（正文）"}</div>;
 }
 
+const POINT_TO_CSS_PX = 96 / 72;
+
+/** 单倍行距的字面高度倍数：演示软件里 1 倍行距 = 字号 × 1.2，画布要同口径。 */
+const LINE_BOX = 1.2;
+
 function AiVisual({ element }: { element: DeckAiElement }) {
   const { content } = element;
+  // 字号由 docflow 按版位算好，画布与导出共用同一份；这里只做点转 px 的换算，
+  // 保证预览与导出的字号、行距一致，不再由样式表按块类型硬编码。
+  const style: CSSProperties = {
+    fontSize: `${element.style.fontPt * POINT_TO_CSS_PX}px`,
+    lineHeight: element.style.lineSpacing * LINE_BOX,
+    fontWeight: element.style.bold ? 600 : 400,
+  };
   if (element.kind === "title" && content.title) {
-    return <div className="dc-deck-text-title">{content.title}</div>;
+    return <div className="dc-deck-text-title" style={style}>{content.title}</div>;
   }
   if (element.kind === "table" && content.table) {
     return (
-      <table className="dc-deck-table">
+      <table className="dc-deck-table" style={style}>
         <thead>
           <tr>{content.table.header.map((cell) => <th key={cell}>{cell}</th>)}</tr>
         </thead>
@@ -131,19 +143,19 @@ function AiVisual({ element }: { element: DeckAiElement }) {
     );
   }
   if (element.kind === "callout" && content.callout) {
-    return <div className="dc-deck-callout">{content.callout}</div>;
+    return <div className="dc-deck-callout" style={style}>{content.callout}</div>;
   }
   const bullets = content.bullets ?? [];
   const paragraphs = content.paragraphs ?? [];
   if (bullets.length > 0) {
     return (
-      <ul className="dc-deck-bullets">
+      <ul className="dc-deck-bullets" style={style}>
         {bullets.map((item) => <li key={item}>{item}</li>)}
       </ul>
     );
   }
   if (paragraphs.length > 0) {
-    return <div className="dc-deck-text-body">{paragraphs.join("\n\n")}</div>;
+    return <div className="dc-deck-text-body" style={style}>{paragraphs.join("\n\n")}</div>;
   }
   return <div className="dc-deck-el-note"><span>AI 尚未给出内容</span></div>;
 }

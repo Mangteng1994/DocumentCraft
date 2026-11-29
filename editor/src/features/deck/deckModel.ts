@@ -5,7 +5,7 @@ import type { DeckAssetReference, DeckDraft } from "./deckDraft";
 export const DECK_FORMAT = "documentcraft.deck";
 
 /** 当前数据模型版本。读取时逐级升级，写回一律写这个版本。 */
-export const DECK_SCHEMA_VERSION = 2;
+export const DECK_SCHEMA_VERSION = 3;
 
 /** 1 CSS px 等于 9525 EMU（96 DPI 的 CSS 参考像素），画布与文稿坐标换算用。 */
 export const EMU_PER_CSS_PX = 9525;
@@ -86,10 +86,21 @@ export interface DeckSlotElement extends DeckElementBase {
 export interface DeckAiElement extends DeckElementBase {
   origin: "ai";
   slotId: string;
+  /** 一个版位可以写多块内容：块序号从 0 起，配合 `slotId` 保持同版位的顺序。 */
+  part: number;
   kind: DeckAiKind;
   content: DeckAiContent;
+  /** 字号与行距由 docflow 按版位算好，画布与导出共用同一份，避免两边不一致。 */
+  style: DeckAiStyle;
   /** 生成即写入页面并参与导出；预留给后续「否决/重做」流程，目前恒为 true。 */
   accepted: boolean;
+}
+
+/** AI 块的字号与行距，单位是排版点，画布按 1 pt = 96/72 CSS px 换算。 */
+export interface DeckAiStyle {
+  fontPt: number;
+  bold: boolean;
+  lineSpacing: number;
 }
 
 export type DeckAiKind = "title" | "bullets" | "paragraph" | "table" | "callout";
@@ -358,17 +369,25 @@ export function createSlotElement(frame: DeckFrame | null, instruction = ""): De
 }
 
 /** 由槽位生成 AI 元素占位，等结果回填。 */
-export function createAiElement(slot: DeckSlotElement): DeckAiElement {
+export function createAiElement(slot: DeckSlotElement, part = 0): DeckAiElement {
+  const kind = slot.expect[0] ?? "bullets";
   return {
     id: newDeckId(),
     origin: "ai",
     slotId: slot.id,
-    kind: slot.expect[0] ?? "bullets",
+    part,
+    kind,
     content: {},
+    style: defaultAiStyle(kind),
     accepted: false,
     frame: slot.frame,
     locked: false,
   };
+}
+
+/** 新生成内容时的默认字号：标题按大字号、正文按 16 pt，随后由 docflow 排版覆盖。 */
+export function defaultAiStyle(kind: DeckAiKind): DeckAiStyle {
+  return { fontPt: kind === "title" ? 28 : 16, bold: kind === "title", lineSpacing: 1.35 };
 }
 
 /** 元素实际使用的矩形：`frame` 为空时，原位素材按源页位置算出，其余返回 null（自动排版）。 */
@@ -466,10 +485,36 @@ export function parseDeck(text: string): DeckDocument {
   return migrated;
 }
 
-/** 迁移链：逐级升级到当前版本。目前只有 v1 → v2 的未来占位。 */
+/**
+ * v2 → v3：旧文件的 AI 块没有块序号与字号。
+ * 按同版位出现的顺序补 `part`，字号按内容类型给默认值，随后由 docflow 排版覆盖。
+ */
+function upgradeAiBlocks(deck: DeckDocument): DeckDocument {
+  const pages = deck.pages.map((page) => {
+    const counters = new Map<string, number>();
+    const elements = page.elements.map((element) => {
+      if (element.origin !== "ai") {
+        return element;
+      }
+      const used = counters.get(element.slotId) ?? 0;
+      counters.set(element.slotId, used + 1);
+      return {
+        ...element,
+        part: typeof element.part === "number" ? element.part : used,
+        style: element.style ?? defaultAiStyle(element.kind),
+      };
+    });
+    return { ...page, elements };
+  });
+  return { ...deck, pages };
+}
+
+/** 迁移链：逐级升级到当前版本。 */
 function migrateDeck(deck: DeckDocument, version: number): DeckDocument {
   let current = deck;
-  const steps: Record<number, (value: DeckDocument) => DeckDocument> = {};
+  const steps: Record<number, (value: DeckDocument) => DeckDocument> = {
+    2: upgradeAiBlocks,
+  };
   for (let index = version; index < DECK_SCHEMA_VERSION; index += 1) {
     const step = steps[index];
     if (!step) {

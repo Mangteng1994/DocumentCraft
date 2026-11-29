@@ -99,7 +99,7 @@ class FillPageSlotsTest(unittest.TestCase):
         with mock.patch("documentcraft.deck_fill.request_json", return_value=answer):
             result = fill_page_slots(SETTINGS, request())
         blocks = result["slots"][0]["blocks"]
-        self.assertEqual(blocks[0], {"kind": "title", "text": "技术融合创新"})
+        self.assertEqual({key: blocks[0][key] for key in ("kind", "text")}, {"kind": "title", "text": "技术融合创新"})
         self.assertEqual(blocks[1]["items"], ["引入跨学科技术", "响应速度提升"])
         self.assertEqual(result["model"], "demo-model")
 

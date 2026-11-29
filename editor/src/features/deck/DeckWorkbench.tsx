@@ -286,7 +286,10 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
         };
       });
       const skipped = result.skipped.length > 0 ? `，${result.skipped.length} 个版位没有可用内容` : "";
-      setNotice(`AI 已补全 ${result.elements.length} 个版位${skipped}。确认无误后记得保存。`);
+      const crowded = result.overflow.length > 0
+        ? `，${result.overflow.length} 个版位内容偏多（导出时请核对是否压到下一块）`
+        : "";
+      setNotice(`AI 写入了 ${result.elements.length} 块内容${skipped}${crowded}。确认无误后记得保存。`);
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
       useDeckStore.getState().updatePage(page.id, {

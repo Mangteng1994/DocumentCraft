@@ -10,6 +10,7 @@ import json
 from typing import Any
 
 from .ai import AISettings, request_json, stream_chat
+from .deck_layout import apply_layout
 from .deck_text import clean_block, strip_markup, tidy
 from .templates import ConversionError
 
@@ -134,19 +135,32 @@ def _slots(request: dict) -> list[dict]:
                 "expect": kinds or ["bullets"],
                 "position": _text(item.get("position"), 40) or _direction(frame, page_size),
                 "capacity": slot_capacity(frame),
+                "frame": frame,
             }
         )
     return slots
 
 
 def _payload(request: dict, slots: list[dict]) -> dict:
-    """组装发给模型的载荷，只包含这一页的必要信息。"""
+    """组装发给模型的载荷，只包含这一页的必要信息。
+
+    版位矩形本身不外发，只发位置提示与容量，模型据此决定写多少内容。
+    """
     return {
         "deckTitle": _text(request.get("deckTitle"), 80),
         "pageTitle": _text(request.get("pageTitle"), 80),
         "pageNote": _text(request.get("pageNote"), 200),
         "pageSize": _page_size(request),
-        "slots": slots,
+        "slots": [
+            {
+                "id": slot["id"],
+                "instruction": slot["instruction"],
+                "expect": slot["expect"],
+                "position": slot["position"],
+                "capacity": slot["capacity"],
+            }
+            for slot in slots
+        ],
     }
 
 
@@ -279,13 +293,18 @@ def _block(raw: dict) -> dict | None:
     return {"kind": kind, "text": value} if value else None
 
 
-def _result(grouped: dict[str, list[dict]], slots: list[dict], model: str) -> dict:
-    """把原始块整理成每个版位的结果，并记录没补上的原因。"""
+def _result(grouped: dict[str, list[dict]], slots: list[dict], model: str, page: dict) -> dict:
+    """把原始块整理成每个版位的结果，并记录没补上的原因。
+
+    每个版位的块按版位矩形排成互不重叠的子块，带上各自的字号与溢出标记，
+    前端据此一版位生成多个元素，不再把标题、要点、结语塞进同一个文本框。
+    """
     results: list[dict] = []
     for slot in slots:
         raws = grouped.get(slot["id"], [])
         blocks = [block for block in (_block(raw) for raw in raws) if block]
-        entry: dict = {"id": slot["id"], "blocks": blocks}
+        placed = apply_layout(slot.get("frame"), page, blocks)
+        entry: dict = {"id": slot["id"], "blocks": placed}
         if not blocks:
             entry["reason"] = "AI 对这一版位没有给出可用内容。"
         results.append(entry)
@@ -299,7 +318,7 @@ def _plain_text(settings: AISettings, payload: dict) -> str:
     return "".join(chunks).strip()
 
 
-def _from_plain_text(text: str, slots: list[dict], model: str) -> dict:
+def _from_plain_text(text: str, slots: list[dict], model: str, page: dict) -> dict:
     """把纯文本兜底分配到版位：只有一个版位时全部给它，多个版位无法可靠拆分。"""
     if len(slots) > 1:
         raise ConversionError("AI 返回的不是可用的结构化内容，可重试一次。")
@@ -314,7 +333,7 @@ def _from_plain_text(text: str, slots: list[dict], model: str) -> dict:
     else:
         block = _block({"kind": expect[0], "text": text})
     blocks = [block] if block else []
-    entry: dict = {"id": slot["id"], "blocks": blocks}
+    entry: dict = {"id": slot["id"], "blocks": apply_layout(slot.get("frame"), page, blocks)}
     if not blocks:
         entry["reason"] = "AI 对这一版位没有给出可用内容。"
     return {"status": "ok", "model": model, "slots": [entry]}
@@ -332,6 +351,7 @@ def fill_page_slots(settings: AISettings, request: dict) -> dict:
     if not slots:
         raise ConversionError("这一页没有需要补全的版位。")
     payload = _payload(request, slots)
+    page = _page_size(request)
     model = settings.model or settings.provider
     grouped: dict[str, list[dict]] = {}
     try:
@@ -342,5 +362,5 @@ def fill_page_slots(settings: AISettings, request: dict) -> dict:
         text = _plain_text(settings, payload)
         grouped = _answer_blocks(_loads_json(text), slots)
         if not any(grouped.values()):
-            return _from_plain_text(text, slots, model)
-    return _result(grouped, slots, model)
+            return _from_plain_text(text, slots, model, page)
+    return _result(grouped, slots, model, page)

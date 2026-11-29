@@ -37,6 +37,19 @@ ROUNDED_RECTANGLE = 5
 DEFAULT_SLIDE_SIZE = {"cx": 12192000, "cy": 6858000}
 EXPORTABLE = ("source", "text", "ai")
 
+MIN_TEXT_POINT = 14.0
+# 排版阶段按「行数 × 字号 × 行距」算块高，演示软件报出的 BoundHeight 还含字形
+# 上下留白，通常比理论值高 3%–8%。留这点容差，避免每块都被无谓地降一档字号。
+FIT_TOLERANCE = 1.02
+"""可读性底线：正文再小就不适合投屏，缩小到这个字号还放不下就保持并让用户自己删减。"""
+
+TEXT_MARGIN_POINT = 3.6
+"""文本框内边距（0.05 英寸），与画布的留白口径接近，避免文字贴边。"""
+
+DEFAULT_LINE_SPACING = 1.35
+BULLET_CHARACTER = 8226
+BULLET_UNNUMBERED = 1
+
 
 @dataclass
 class BookPage:
@@ -254,22 +267,113 @@ def _paste_source(
         warnings.append(f"「{label}」按原生对象导出（快照方式暂未单独截图）。")
 
 
-def _write_textbox(slide: Any, frame: dict, text: str, size: float, bold: bool = False) -> Any:
-    """在草稿坐标上写一个可编辑文本框。"""
+def _paragraph_range(shape: Any, index: int) -> Any:
+    """取第 index 段（从 1 起）的文字范围；取不到就返回 None。"""
+    try:
+        return shape.TextFrame.TextRange.Paragraphs(index)
+    except Exception:
+        return None
+
+
+def _format_bullets(shape: Any) -> None:
+    """把每段设成真项目符号，替代往正文里塞「• 」的做法（那样用户改字时会连带改掉记号）。"""
+    try:
+        total = int(shape.TextFrame.TextRange.Paragraphs().Count)
+    except Exception:
+        return
+    for index in range(1, total + 1):
+        paragraph = _paragraph_range(shape, index)
+        if paragraph is None:
+            continue
+        try:
+            # WPS 只设 Visible 会落到「自动编号」，必须显式指定为无编号符号，
+            # 再把符号设成圆点，导出后才是项目符号而不是 1. 2. 3.。
+            paragraph.ParagraphFormat.Bullet.Type = BULLET_UNNUMBERED
+            paragraph.ParagraphFormat.Bullet.Visible = TRUE
+            paragraph.ParagraphFormat.Bullet.Character = BULLET_CHARACTER
+        except Exception:
+            continue
+
+
+def _fit_text(shape: Any, min_point: float = MIN_TEXT_POINT) -> float:
+    """按实际排版高度缩小字号，直到放进文本框；返回最终字号。
+
+    演示软件的 BoundHeight 是渲染后的真实高度，比按字数估更准；读不到
+    （例如形状没有文本框，或引擎不支持该属性）就保持原字号不做猜测。
+    比较时按 FIT_TOLERANCE 留一点余量：文本框没有填充也没有边框，溢出几个
+    磅看不出来，反而是每块都降一档字号会让整页明显偏小。
+    """
+    try:
+        frame = shape.TextFrame
+        run = frame.TextRange
+    except Exception:
+        return min_point
+    try:
+        size = float(run.Font.Size)
+    except Exception:
+        return min_point
+    try:
+        while size > min_point:
+            if float(run.BoundHeight) <= float(shape.Height) * FIT_TOLERANCE:
+                break
+            size = max(min_point, size - 1.0)
+            run.Font.Size = size
+    except Exception:
+        return size
+    return size
+
+
+def _apply_text_layout(shape: Any, size: float, bold: bool, line_spacing: float, bullets: bool) -> None:
+    """统一设置字号、行距、内边距与项目符号。"""
+    frame = shape.TextFrame
+    frame.WordWrap = TRUE
+    frame.AutoSize = FALSE
+    try:
+        frame.MarginLeft = TEXT_MARGIN_POINT
+        frame.MarginRight = TEXT_MARGIN_POINT
+        # 上下内边距设 0：排版阶段算出的块高度就是正文高度，留边会让实际排版
+        # 比计划高出几个磅，导出时字号就被迫降一档。
+        frame.MarginTop = 0.0
+        frame.MarginBottom = 0.0
+    except Exception:
+        pass
+    run = frame.TextRange
+    run.Font.Size = size
+    run.Font.Bold = TRUE if bold else FALSE
+    # 行距只设倍数，不要去改 LineRuleWithin：WPS 里先把它设成 TRUE 会把后续倍数
+    # 当成磅值处理（实测 1.35 变成 1.35 磅，整段挤成一行）。默认真值就是倍数。
+    try:
+        run.ParagraphFormat.SpaceWithin = line_spacing
+    except Exception:
+        pass
+    if bullets:
+        _format_bullets(shape)
+
+
+def _write_textbox(
+    slide: Any,
+    frame: dict,
+    text: str,
+    size: float,
+    bold: bool = False,
+    line_spacing: float = DEFAULT_LINE_SPACING,
+    bullets: bool = False,
+) -> Any:
+    """在草稿坐标上写一个可编辑文本框，字号可按实际排版高度自动收缩。"""
     shape = slide.Shapes.AddTextbox(1, _points(frame["x"]), _points(frame["y"]),
                                     max(1.0, _points(frame["cx"])), max(1.0, _points(frame["cy"])))
     # 主题会为新形状套上默认填充与描边，文字框必须显式去掉，否则整块变成色块。
     shape.Fill.Visible = FALSE
     shape.Line.Visible = FALSE
-    shape.TextFrame.WordWrap = TRUE
-    run = shape.TextFrame.TextRange
-    run.Text = text
-    run.Font.Size = size
-    run.Font.Bold = TRUE if bold else FALSE
-    # 写入文字前后演示软件都会按内容自动调整文本框高度，最后再把草稿里的高度写回。
+    # 演示软件只把回车当段落分隔：用 \n 写进去会被当成软换行，整段只有一个段落，
+    # 项目符号与逐段字号都落不到每一行上。
+    shape.TextFrame.TextRange.Text = text.replace("\n", "\r")
+    # 写入文字前后演示软件都会按内容自动调整文本框高度，先把草稿里的高度写回再排字。
     shape.TextFrame.AutoSize = FALSE
     if frame["cy"] > 0:
         shape.Height = max(1.0, _points(frame["cy"]))
+    _apply_text_layout(shape, size, bold, line_spacing, bullets)
+    _fit_text(shape)
     return shape
 
 
@@ -294,32 +398,52 @@ def _note_suspicious(text: str, page_number: int, warnings: list[str]) -> None:
         warnings.append(f"第 {page_number} 页含占位词：{'、'.join(sorted(set(found)))}")
 
 
-def _ai_text(element: dict) -> tuple[str, bool, float]:
-    """把 AI 内容整理成文本、是否加粗与建议字号。"""
+def _ai_text(element: dict) -> tuple[str, bool, float, bool]:
+    """把 AI 内容整理成文本、是否加粗、建议字号与是否按真项目符号排版。"""
     content = element.get("content") if isinstance(element.get("content"), dict) else {}
     kind = element.get("kind")
     if kind == "title":
-        return clean_slide_text(str(content.get("title") or "")), True, 28.0
+        return clean_slide_text(str(content.get("title") or "")), True, 28.0, False
     if kind == "bullets":
         bullets = [clean_slide_text(str(item)) for item in content.get("bullets") or []]
         bullets = [item for item in bullets if item.strip()]
-        return "\n".join(f"• {item}" for item in bullets), False, 18.0
+        return "\n".join(bullets), False, 18.0, True
     if kind == "paragraph":
         paragraphs = [clean_slide_text(str(item)) for item in content.get("paragraphs") or []]
         paragraphs = [item for item in paragraphs if item.strip()]
-        return "\n".join(paragraphs), False, 16.0
+        return "\n".join(paragraphs), False, 16.0, False
     if kind == "callout":
-        return clean_slide_text(str(content.get("callout") or "")), False, 16.0
+        return clean_slide_text(str(content.get("callout") or "")), False, 16.0, False
     table = content.get("table")
     if isinstance(table, dict):
         rows = [" | ".join(str(cell) for cell in table.get("header") or [])]
         for row in table.get("rows") or []:
             rows.append(" | ".join(str(cell) for cell in row))
-        return "\n".join(rows), False, 14.0
-    return "", False, 16.0
+        return "\n".join(rows), False, 14.0, False
+    return "", False, 16.0, False
 
 
-def _write_table(slide: Any, frame: dict, table: dict) -> bool:
+def _style_point(style: dict, fallback: float) -> float:
+    """读 docflow 算好的字号；缺失或非法时用兜底值。"""
+    point = style.get("fontPt")
+    if isinstance(point, (int, float)) and float(point) > 0:
+        return float(point)
+    return fallback
+
+
+def _style_bold(style: dict, fallback: bool) -> bool:
+    value = style.get("bold")
+    return value if isinstance(value, bool) else fallback
+
+
+def _style_spacing(style: dict) -> float:
+    value = style.get("lineSpacing")
+    if isinstance(value, (int, float)) and float(value) > 0:
+        return float(value)
+    return DEFAULT_LINE_SPACING
+
+
+def _write_table(slide: Any, frame: dict, table: dict, point: float = 14.0) -> bool:
     """AI 表格按真表格写入；形状不合法时返回 False 交给文本框兜底。"""
     header = [str(cell) for cell in table.get("header") or []]
     rows = [[str(cell) for cell in row] for row in table.get("rows") or []]
@@ -334,28 +458,46 @@ def _write_table(slide: Any, frame: dict, table: dict) -> bool:
         for column in range(1, columns + 1):
             text = row[column - 1] if column - 1 < len(row) else ""
             shape.Table.Cell(offset + 1, column).Shape.TextFrame.TextRange.Text = text
+    # 表格字号跟随版位排版结果，并收窄单元格内边距，避免多列时文字挤成两三行。
+    for row_index in range(1, len(rows) + 2):
+        for column in range(1, columns + 1):
+            cell = shape.Table.Cell(row_index, column).Shape.TextFrame
+            try:
+                cell.TextRange.Font.Size = point
+                cell.MarginLeft = TEXT_MARGIN_POINT
+                cell.MarginRight = TEXT_MARGIN_POINT
+                cell.MarginTop = 1.0
+                cell.MarginBottom = 1.0
+            except Exception:
+                continue
     return True
 
 
 def _write_ai(slide: Any, element: dict, warnings: list[str], page_number: int) -> None:
+    """写一个 AI 块：字号与行距用 docflow 按版位算好的值，缺省时退回内容类型默认值。"""
     frame = _frame_of(element)
     content = element.get("content") if isinstance(element.get("content"), dict) else {}
+    style = element.get("style") if isinstance(element.get("style"), dict) else {}
+    text, bold, size, bullets = _ai_text(element)
+    point = _style_point(style, size)
     table = content.get("table")
-    if element.get("kind") == "table" and isinstance(table, dict) and _write_table(slide, frame, table):
+    if element.get("kind") == "table" and isinstance(table, dict) and _write_table(slide, frame, table, point):
         return
-    text, bold, size = _ai_text(element)
     if not text.strip():
         warnings.append("有一个 AI 元素没有内容，已跳过。")
         return
     _note_suspicious(text, page_number, warnings)
+    is_bold = _style_bold(style, bold)
+    spacing = _style_spacing(style)
     if element.get("kind") == "callout":
         shape = slide.Shapes.AddShape(ROUNDED_RECTANGLE, _points(frame["x"]), _points(frame["y"]),
                                       max(1.0, _points(frame["cx"])), max(1.0, _points(frame["cy"])))
-        run = shape.TextFrame.TextRange
-        run.Text = text
-        run.Font.Size = size
+        shape.Fill.Visible = FALSE
+        shape.TextFrame.TextRange.Text = text
+        _apply_text_layout(shape, point, is_bold, spacing, False)
+        _fit_text(shape)
         return
-    _write_textbox(slide, frame, text, size, bold)
+    _write_textbox(slide, frame, text, point, is_bold, spacing, bullets)
 
 
 def _write_text_element(slide: Any, element: dict, warnings: list[str], page_number: int) -> None:
@@ -370,6 +512,7 @@ def _write_text_element(slide: Any, element: dict, warnings: list[str], page_num
     if element.get("role") == "caption":
         size = 12.0
     _write_textbox(slide, frame, text, size, element.get("role") == "title")
+
 
 
 def _clear_slide(slide: Any) -> None:
@@ -482,7 +625,7 @@ def _page_is_visible(page: BookPage) -> bool:
             if str(element.get("markdown") or "").strip():
                 return True
         elif origin == "ai":
-            text, _bold, _size = _ai_text(element)
+            text, _bold, _size, _bullets = _ai_text(element)
             if text.strip():
                 return True
     return False

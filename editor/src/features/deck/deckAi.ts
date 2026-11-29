@@ -1,11 +1,14 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { docflow } from "../../backend";
 import {
+  defaultAiStyle,
   newDeckId,
   type DeckAiContent,
   type DeckAiElement,
   type DeckAiKind,
+  type DeckAiStyle,
   type DeckDocument,
+  type DeckFrame,
   type DeckPage,
   type DeckSlotElement,
   type SlideSize,
@@ -27,6 +30,11 @@ interface DeckAiBlock {
   text?: unknown;
   items?: unknown;
   table?: unknown;
+  /** docflow 按版位算好的块矩形与字号，一个版位会返回多块。 */
+  frame?: unknown;
+  style?: unknown;
+  part?: unknown;
+  overflow?: unknown;
 }
 
 interface DeckAiSlotResult {
@@ -89,6 +97,41 @@ function hasContent(content: DeckAiContent): boolean {
   return Boolean(content.title || content.callout || content.bullets?.length || content.paragraphs?.length || content.table);
 }
 
+/** 读 docflow 算好的块矩形，缺字段时退回版位矩形。 */
+function frameFromBlock(block: DeckAiBlock, fallback: DeckFrame | null): DeckFrame | null {
+  const frame = block.frame;
+  if (typeof frame !== "object" || frame === null) {
+    return fallback;
+  }
+  const value = frame as Record<string, unknown>;
+  const numbers = ["x", "y", "cx", "cy"].map((key) => value[key]);
+  if (!numbers.every((item) => typeof item === "number" && Number.isFinite(item))) {
+    return fallback;
+  }
+  return {
+    x: Math.round(value.x as number),
+    y: Math.round(value.y as number),
+    cx: Math.round(value.cx as number),
+    cy: Math.round(value.cy as number),
+    rot: 0,
+  };
+}
+
+/** 读 docflow 算好的字号与行距，缺字段时按内容类型给默认值。 */
+function styleFromBlock(block: DeckAiBlock, kind: DeckAiKind): DeckAiStyle {
+  const style = block.style;
+  const fallback = defaultAiStyle(kind);
+  if (typeof style !== "object" || style === null) {
+    return fallback;
+  }
+  const value = style as Record<string, unknown>;
+  const fontPt = typeof value.fontPt === "number" && value.fontPt > 0 ? value.fontPt : fallback.fontPt;
+  const lineSpacing = typeof value.lineSpacing === "number" && value.lineSpacing > 0
+    ? value.lineSpacing
+    : fallback.lineSpacing;
+  return { fontPt, bold: typeof value.bold === "boolean" ? value.bold : fallback.bold, lineSpacing };
+}
+
 /** 外发前让用户确认：说明会把哪些页面信息送到已配置的 AI。 */
 export async function confirmDeckAi(page: DeckPage, slots: DeckSlotElement[]): Promise<boolean> {
   const lines = slots.map((slot, index) => `${index + 1}. ${slot.instruction || "（未写说明）"}`);
@@ -102,6 +145,8 @@ export async function confirmDeckAi(page: DeckPage, slots: DeckSlotElement[]): P
 export interface DeckAiFillResult {
   elements: DeckAiElement[];
   skipped: string[];
+  /** 内容超出块矩形的版位说明，界面据此提示可以删减或调大版位。 */
+  overflow: string[];
 }
 
 /**
@@ -131,6 +176,7 @@ export async function fillPageSlots(
   const byId = new Map(slots.map((slot) => [slot.id, slot]));
   const elements: DeckAiElement[] = [];
   const skipped: string[] = [];
+  const overflow: string[] = [];
   for (const result of results) {
     const id = typeof result.id === "string" ? result.id : "";
     const slot = byId.get(id);
@@ -139,6 +185,7 @@ export async function fillPageSlots(
     }
     const blocks = Array.isArray(result.blocks) ? (result.blocks as DeckAiBlock[]) : [];
     let filled = false;
+    let part = 0;
     for (const block of blocks) {
       const kind = typeof block.kind === "string" && slot.expect.includes(block.kind as DeckAiKind)
         ? block.kind as DeckAiKind
@@ -151,16 +198,22 @@ export async function fillPageSlots(
         continue;
       }
       filled = true;
+      if (block.overflow === true) {
+        overflow.push(slot.instruction || slot.id);
+      }
       elements.push({
         id: newDeckId(),
         origin: "ai",
         slotId: slot.id,
+        part,
         kind,
         content,
+        style: styleFromBlock(block, kind),
         accepted: true,
-        frame: slot.frame,
+        frame: frameFromBlock(block, slot.frame),
         locked: false,
       });
+      part += 1;
     }
     if (!filled) {
       skipped.push(slot.instruction || slot.id);
@@ -169,5 +222,5 @@ export async function fillPageSlots(
   if (elements.length === 0) {
     throw new Error("AI 没有返回可用的内容，可重试一次。");
   }
-  return { elements, skipped };
+  return { elements, skipped, overflow };
 }
