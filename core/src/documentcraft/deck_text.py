@@ -33,21 +33,26 @@ ESCAPED_PUNCTUATION = re.compile(r"\\([!-/:-@\[-`{-~])")
 MARKDOWN_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 SENTENCE_END = re.compile(r"(?<=[。！？!?；;\n])")
 LABEL_ONLY = re.compile(r"^[^\s。！？!?；;，,：:]{1,12}[：:]\s*$")
+# 模型常把「标题：」「要点：」当小标题写在条目前面，去掉标签只留内容。
+LABEL_PREFIX = re.compile(r"^(标题|副标题|要点|说明|内容|正文|注释|备注)\s*[：:]\s*")
 PLACEHOLDER = re.compile(r"XX+|某某|【[^】]*】|\[待填\]|（具体[^）]*）")
 
 # 元话术：模型在解释自己怎么回答。按句判定，命中的句子整句删除。
-META_REQUEST = ("根据您提供", "根据你提供", "根据您给出", "根据你给出", "您提供的", "你提供的")
+META_REQUEST = ("根据您提供", "根据你提供", "根据您给出", "根据你给出", "您提供的", "你提供的",
+                "根据您的需求", "根据你的需求", "根据您的要求", "根据你的要求", "按照您的需求", "按照你的需求",
+                "基于您的需求", "基于你的需求")
 META_TOPIC = ("json", "JSON", "指令", "要求", "提示", "输入")
 META_EXAMPLE = ("以下是", "以下为", "如下", "下面")
-META_EXAMPLE_TOPIC = ("示例", "框架", "模板", "参考", "建议", "通用")
+META_EXAMPLE_TOPIC = ("示例", "框架", "模板", "参考", "建议", "通用", "符合要求", "说明内容")
 META_MISSING = ("需要更多信息", "需要更多背景", "需要更多细节", "请提供", "无法准确", "无法精准", "无法确定")
 META_SELF = ("作为一个", "作为AI", "作为人工智能", "作为语言模型", "作为助手")
 META_POLITE = ("希望以上", "希望这些", "希望对您", "有所帮助", "如有需要", "如有其他", "仅供参考", "您可以根据",
-               "如需调整", "如需补充", "欢迎告知", "欢迎随时", "欢迎告诉我")
+               "如需调整", "如需补充", "欢迎告知", "欢迎随时", "欢迎告诉我", "可以告诉我", "请告诉我", "随时告诉", "可以随时调整")
 META_STRONG = ("通用场景", "一般情况下", "通用示例", "示例框架", "通用框架")
 # 模型常以「我为您整理了…」「为您提供如下」开头，或对排版本身发议论。
 META_SELF_OFFER = ("我为您", "为您整理", "为您提供", "为您梳理", "整理如下", "梳理如下")
-META_LAYOUT = ("版式建议", "布局建议", "排版建议", "设计调性", "视觉重心", "卡片式布局", "横向三栏")
+META_LAYOUT = ("版式建议", "布局建议", "排版建议", "设计调性", "视觉重心", "卡片式布局", "横向三栏",
+               "示意图建议", "图示建议", "图形建议", "结构建议")
 # 只由横线、星号、下划线等组成的分隔行，幻灯片上没有任何意义。
 SEPARATOR_LINE = re.compile(r"^[-—–_=*~·\s]{2,}$")
 
@@ -167,11 +172,20 @@ def meta_sentences(text: str) -> tuple[str, list[str]]:
     return "".join(kept), dropped
 
 
+# 括号里给排版/画图提建议的整句也属于「说明这个请求怎么满足」，同样不能上版。
+SUGGESTION_BRACKET = ("建议", "标注", "布局", "排版", "示意", "箭头")
+
+
 def is_meta_sentence(sentence: str) -> bool:
     """判断一句话是不是模型在解释自己怎么回答，而不是幻灯片内容。"""
     text = sentence.strip()
     if not text:
         return False
+    # 「（示意图建议：左侧用箭头标注…）」这类整句包在括号里的排版/画图指导。
+    if text.startswith(("（", "(")) and text.endswith(("）", ")")) and any(
+        word in text for word in SUGGESTION_BRACKET
+    ):
+        return True
     if any(hint in text for hint in META_STRONG):
         return True
     if any(piece in text for piece in META_SELF_OFFER):
@@ -255,6 +269,13 @@ def clean_block(block: dict) -> CleanedBlock:
         text = tidy(text, drop_period=kind == "bullets")
         if not text:
             continue
+        # 「要点：」「说明：」这类只有标签的行是模型在分段，不是幻灯片内容。
+        if kind == "bullets" and LABEL_ONLY.match(text):
+            continue
+        if kind == "bullets":
+            text = LABEL_PREFIX.sub("", text)
+            if not text:
+                continue
         found = placeholders(text)
         if found:
             cleaned.warnings.append(f"含有占位词：{'、'.join(sorted(set(found)))}")

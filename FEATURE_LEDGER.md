@@ -505,3 +505,16 @@ foreach ($step in 'save','reopen','style','full','skip','plain') {
 - 旧稿入口与几何：`DeckSourcePreview` 常显整册按钮（未打开整册时给「打开或新建整册」），旧版单页草稿降为次级；`SourceVisual` 的裁切比从「元素矩形」改为「源矩形」（原来在换页面尺寸时会把页图放大比例算错）；`chooseTemplate` 改为取旧尺寸后在同一次 `update` 里同时写模板与换算元素（原先先写模板会让 `resizePages` 看到 `from === to` 而直接返回）；`_place` 先 `LockAspectRatio = FALSE` 再按草稿宽高摆放。
 - 验收：`docflow deck-export` 导出一页「标题 + AI 图片 + 图注」的草稿返回 `{"status":"ok","pages":1,"elements":2,"warnings":[]}`；解包核对 `ppt/media/image1.png` 存在、`p:pic` 1 个、`a:off x=1524000 y=2013585`、`a:ext cx=9144000 cy=3173095`（contain 居中）、图注文本框 `y=5676900 cy=246888`、`sz=1200`；`deck-render` 出图目视正常。
 - 未测试：界面里「AI 补全本页」后再选图再导出的完整点击链路；`cover` 铺满的实际裁切效果；PowerPoint 引擎路径。
+
+## 2026-11-29 整册导出后的四处返工（DC-091、DC-092、DC-093、DC-095，Must）
+
+用户拿导出的 PPTX 与工作台界面提出四条问题，逐条处理：
+
+1. **AI 结果仍带 Markdown 与元回答**（DC-093）。截图那版内容里「根据您的需求，以下是符合要求的架构说明内容：」「要点：」「说明：」「（示意图建议：…）」「需要调整技术细节…可以告诉我」全部漏网。补法：`META_REQUEST` 增加「根据您的需求／要求、按照／基于…」四组变体，`META_EXAMPLE_TOPIC` 增加「符合要求」「说明内容」，`META_LAYOUT` 增加「示意图建议／图示建议／图形建议／结构建议」，`META_POLITE` 增加「可以告诉我／请告诉我／随时告诉／可以随时调整」；新增 `SUGGESTION_BRACKET`，整句包在括号里且含建议/标注/布局/排版/示意/箭头的一律判为元话术；条目撞 `LABEL_ONLY` 直接丢；条目开头的「标题／副标题／要点／说明／内容／正文／注释／备注 + 冒号」去掉标签只留内容。夹具 `core/tests/fixtures/deck_text_cases.json` 从 28 条加到 32 条覆盖这批变体，`test_deck_text` 全过。
+2. **用户在工作台里找不到「从旧稿原位 copy」**（DC-091）。原来入口只在搜索结果的旧稿预览页。现在工作台画布工具条新增「从旧稿加入」，打开 `DeckSourceDialog`：选一份 PPTX → 列出全部页（页号、标题、对象数）→ 选页后渲染页图与可点热区（复用 `DeckSlideView`）→ 勾选对象后「原位加入当前页 / 原位加入新页」，换算仍走 `sourceElementFromAsset` + `inplaceFrame`。搜索结果页那条路一并改成常显：未打开整册时显示「打开或新建整册」，旧版单页草稿降为次级入口。
+3. **换页面尺寸后素材错位**（DC-092）。`SourceVisual` 的裁切比例原本除以元素矩形，改成除以源页矩形（`slideCx/cx`、`-x/cx`）并去掉内层旋转；`chooseTemplate` 改为同一次 `update` 里写模板并按 `refitFrame(frame, before, after)` 换算，避免先写尺寸导致 `from === to` 提前返回；导出 `_place` 先 `LockAspectRatio = FALSE` 再写宽高。
+4. **AI 版位要能出图片**（DC-095）。见 DC-095 行：AI 只给图意与图注，图片由用户在本机挑（`importImage` 落到草稿同目录 `assets/`），导出 `AddPicture` 等比摆放。
+
+验证：`core/tests` 106 项（4 失败 + 1 错误均为既有无关项：`test_conversion` 4 项、`test_media_compress` 缺 numpy）；`pnpm typecheck`、`pnpm build` 通过；CLI 实测 `deck-export` 出图后核对 `ppt/media/image1.png`、`p:pic`、`<a:off>/<a:ext>` 与图注文本框 `sz=1200`；GUI 实测工作台工具条出现「从旧稿加入」，弹层含「选择旧稿 PPTX / 原位加入当前页 / 原位加入新页 / 关闭」，页列表与版位「图片」复选框可用。
+
+未测试：原生文件选择对话框（选旧稿、选图片）在自动化里点不进去，需人工点一次确认；工作台内「从旧稿加入」的完整取页流程未在界面里走完（换算与出图逻辑已由 CLI 与导出核对覆盖）。

@@ -5,6 +5,7 @@ import { StatusLine } from "../../components/Dialog";
 import { fileName } from "../../paths";
 import { iconSize } from "../../styles/tokens";
 import { DeckBookPreview } from "./DeckBookPreview";
+import { DeckSourceDialog } from "./DeckSourceDialog";
 import { confirmDeckAi, fillPageSlots, pendingSlots } from "./deckAi";
 import { useDeckDraft } from "./deckDraft";
 import { DECK_EXTENSION, isDeckPath } from "./deckFile";
@@ -123,6 +124,7 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
   const [notice, setNotice] = useState("");
   const [previewing, setPreviewing] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  const [sourceOpen, setSourceOpen] = useState(false);
   const { draft } = useDeckDraft(workspace);
   const bookExport = useDeckBookExport(workspace);
 
@@ -507,6 +509,9 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
             <button type="button" className="dc-button" onClick={() => addText("title")}>加标题</button>
             <button type="button" className="dc-button" onClick={() => addText("body")}>加正文</button>
             <button type="button" className="dc-button" onClick={addSlot}>加 AI 版位</button>
+            <button type="button" className="dc-button" onClick={() => setSourceOpen(true)}>
+              从旧稿加入
+            </button>
             <button
               type="button"
               className="dc-button"
@@ -596,6 +601,8 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
       {previewing && (
         <DeckBookPreview deck={deck} onClose={() => setPreviewing(false)} />
       )}
+
+      {sourceOpen && <DeckSourceDialog onClose={() => setSourceOpen(false)} />}
     </div>
   );
 }
