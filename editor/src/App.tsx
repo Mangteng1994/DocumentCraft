@@ -5,7 +5,7 @@
  * MD 转 Word 与科研流程图从「设置」进入，不在主界面放置按钮。
  */
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Bot, FileText, FolderOpen, MessageSquare, Minimize2, Presentation, Settings, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -23,6 +23,7 @@ import { SettingsModal } from "./features/settings/SettingsModal";
 import { CompressDialog } from "./features/compress/CompressDialog";
 import { useCompress } from "./features/compress/compressStore";
 import { DeckDraftDialog } from "./features/deck/DeckDraftDialog";
+import { DeckWorkbench } from "./features/deck/DeckWorkbench";
 import { DeckSourcePreview } from "./features/deck/DeckSourcePreview";
 import { isFigureActive, useFigureJob } from "./features/figures/figureStore";
 import { SearchPreview } from "./features/preview/SearchPreview";
@@ -93,7 +94,11 @@ function ActiveOverlay({ overlay }: { overlay: Overlay }) {
 
 function DeckOverlay() {
   const workspace = useAppStore((state) => state.workspace);
+  const [legacy, setLegacy] = useState(false);
   const close = () => useAppStore.getState().setOverlay(null);
+  if (!legacy) {
+    return <DeckWorkbench workspace={workspace} onClose={close} onOpenLegacy={() => setLegacy(true)} />;
+  }
   return (
     <DeckDraftDialog
       key={workspace}

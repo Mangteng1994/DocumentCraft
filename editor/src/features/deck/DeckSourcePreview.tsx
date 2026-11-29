@@ -80,6 +80,37 @@ export function DeckSourcePreview({ path, fileName, slide, workspace, onClose, o
                 </button>
               )}
             </div>
+            {picker.deckOpen && (
+              <div className="dc-row-actions is-start">
+                <button
+                  type="button"
+                  className="dc-button is-primary"
+                  title="按源页中的相对位置放进整册，之后可在画布上拖动微调"
+                  onClick={() => picker.addSelectionToDeck("active")}
+                  disabled={!picker.canAddToDeck}
+                >
+                  原位加入{picker.deckPageLabel}
+                </button>
+                <button
+                  type="button"
+                  className="dc-button"
+                  onClick={() => picker.addSelectionToDeck("new")}
+                  disabled={!picker.canAddToDeck}
+                >
+                  原位加入新页
+                </button>
+                {picker.canCopyTextToDeck && (
+                  <button
+                    type="button"
+                    className="dc-button"
+                    title="把选中的文字写成整册里的文字框"
+                    onClick={() => picker.copyTextToDeck("active")}
+                  >
+                    文字写入{picker.deckPageLabel}
+                  </button>
+                )}
+              </div>
+            )}
             {notice && <div role="status"><StatusLine text={notice} /></div>}
             <DeckSlideView pageTitle={pageTitle} png={png} choices={choices} onToggle={picker.toggle} />
           </div>

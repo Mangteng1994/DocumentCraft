@@ -84,6 +84,9 @@
 | DC-087 | 旧稿单页预览提速（单页迷你稿 + 缓存） | 搜索历史 PPTX 后预览某一页时，不再要求演示软件打开整份旧稿：先把目标页及其关系闭包（版式、母版、主题、媒体、图表、嵌入数据）复制成只含一页的迷你稿，再渲染该迷你稿；迷你稿按源文件路径与修订（修改时间:大小）缓存在应用数据目录，上限 256 MB，超限按最近使用淘汰；源稿变动、抽页失败或迷你稿渲染失败时自动回退整份打开；预览引擎可切回旧路径用于对比与回滚。不修改源文件，不向工作区写入任何内容 | 已实现并命令行实测，界面未接 · `core/src/documentcraft/deck_minideck.py`、`deck_preview.py` 的 `cached_minideck`/`_render_slide_via_minideck`/`preview_deck_slide(engine)`、`cli.py` 的 `deck-preview --engine`、`core/tests/test_deck_minideck.py`、`core/tools/compare_minideck_render.py`、`core/tools/measure_deck_preview.py`、`editor/src/features/deck/deckCache.ts`、`deckSource.ts`；实测见下方 2026-11-29 小节 |
 | DC-088 | 旧稿整册结构扫描 | 不启动演示软件即可读出一份 PPTX 的整册结构：页序、稳定页 ID、每页标题、正文摘要（每页最多 4000 字）与文字/图片/表格/图表/组合对象计数；缺部件的页记为空页而不中断整册扫描；返回源文件修订，供前端判断缓存是否失效 | 已实现并命令行实测 · `core/src/documentcraft/deck_scan.py`、`cli.py` 的 `deck-scan`、`core/tests/test_deck_scan.py`、`editor/src/features/deck/deckScan.ts` |
 | DC-089 | 旧稿整册页图批量导出 | 一个进程、一次打开稿件连续导出整册或指定页的页面图，逐页推送进度事件；只尝试自身创建的演示软件实例；源稿在导出期间变动则中止并报告；缺页在结果中列出 | 已实现并命令行实测 · `core/src/documentcraft/deck_render.py`、`cli.py` 的 `deck-render --slides --engine`、`editor/src/features/deck/deckScan.ts` 的 `renderDeckPages` |
+| DC-090 | 整册草稿与组汇报工作台 | 一册汇报存成工作区里的单个 `.dcdeck` 文本文件（UTF-8 JSON，`schemaVersion: 2`），记录整册标题、页序、每页标题/说明/演讲者备注与元素；元素分四类来源：旧稿素材（记录来源文件、页 ID、对象 ID、指纹与在源页中的位置）、新写文字、待补版位（版位说明 + 期望内容）、AI 结果。工作台提供页列表（新增、复制、删除、上下移动）、画布编辑（拖动、拖动缩放、吸附参考线、方向键微调）、本页与元素检查栏、撤销重做与保存；旧版 localStorage 单页草稿可一次性导入为整册并保留原数据；`.dcdeck` 在文件树与打开动作里直接进工作台，不占 Markdown 页签 | 已实现，界面未手测 · `editor/src/features/deck/deckModel.ts`、`deckFile.ts`、`deckStore.ts`、`DeckWorkbench.tsx`、`DeckPageCanvas.tsx`、`DeckDraftDialog.tsx`（保留为旧版回滚入口）、`editor/src/App.tsx`、`documentActions.ts`、`styles/tokens.css`、`deck.css` |
+| DC-091 | 旧稿内容三种使用方式 | 从搜索结果预览页取用旧稿对象时：①原位加入——按对象在源页中的相对位置等比居中落到目标页，之后可在画布上继续微调；②画布式排版——画布上直接拖到指定位置并缩放吸附，坐标以 EMU 落在草稿里，导出时按该坐标写入；③版位 + 说明交 AI——先在画布上留出版位并写一句「这里要写什么」与期望内容，再由「设置 → AI 连接」里配置的 AI 补全，结果按版位坐标写成可编辑对象。三种方式可在一册内混用；外发前弹确认框说明会发送哪些页面信息 | 已实现（①②界面与导出均已实测；③逻辑与界面已接，未用真实 AI 账号跑通） · `editor/src/features/deck/useDeckSourcePicker.ts`、`DeckSourcePreview.tsx`、`deckModel.ts` 的 `sourceElementFromAsset`/`inplaceFrame`、`DeckPageCanvas.tsx`、`deckAi.ts`、`DeckWorkbench.tsx` |
+| DC-092 | 整册 PPTX 导出与整册 HTML 预览 | 整册草稿按每页元素坐标导出成一份多页 PPTX：旧稿素材经迷你稿从源稿复制原生对象，新写文字与 AI 内容写成可编辑文本框/真表格，待补而未补的版位不导出，演讲者备注写入备注页；只用模板副本的母版与主题，源文件不被修改，拒绝覆盖已有文件，导出后核对页数与每页对象。同时提供应用内整册预览：按页序渲染全部页面，旧稿页用源页图裁切显示，新写与 AI 页直接渲染 DOM | 已实现并命令行实测（导出 3 页样例、WPS 引擎 2.55 秒）；应用内整册预览未手测 · `core/src/documentcraft/deck_book.py`、`cli.py` 的 `deck-export`（整册载荷）、`core/tests/test_deck_book.py`、`editor/src/features/deck/useDeckBookExport.ts`、`DeckBookPreview.tsx` |
 | DC-019 | 按页组汇报（Markdown 与历史 PPT 素材 → PPTX） | 搜索历史 PPTX，结果显示文件名、第 N 页、页标题及命中片段；按需预览当前页并点选素材，可将多份旧稿的图片、文字、表格或标明为图片的区域快照与新写的内容放入同一张单位模板页；也可整页沿用，或以旧页为底替换单个素材并沿用其位置；可调整页序，显示引用待确认与导出进度。引用保存来源文件、幻灯片 ID、形状 ID（适用时）和内容指纹，旧稿变动后复核，歧义交由用户确认。生成独立 PPTX，保护已有定稿；WPS 打开无需修复，新页文字与表格可编辑，备注进入演讲者备注区，旧页的背景、母版和复杂对象按所选复用方式验收 | Must · 单页导出已用真实单位模板在 WPS 实机验收；多页与整页复用开发中，详见下方 DC-019 交接记录 |
 
 ## Should
@@ -409,4 +412,19 @@ foreach ($step in 'save','reopen','style','full','skip','plain') {
   - 提速：第 256、288、324 页端到端（含进程启动）旧引擎中位 2.19/2.45/2.19 秒，迷你稿 1.71/1.72/1.73 秒；整册结构扫描 30 页 0.47 秒（不启动演示软件）；6 页批量导出单进程合计 2.87 秒，产出与单页预览逐字节相同。
   - 单元测试：`test_deck_minideck` 7 项、`test_deck_scan` 7 项通过。`test_conversion` 4 项失败（书签/超链接锚点既有问题）与 `test_media_compress` 导入失败（环境缺 numpy）与本次改动无关。
 - 未测试：前端界面（多页草稿、画布式排版、AI 补全、整册 HTML 预览尚未实现）；PowerPoint 引擎路径（本机只验证了 WPS）；非 Windows 平台。
+
+## 2026-11-29 整册工作台、三种使用方式与整册导出（DC-090、DC-091、DC-092，Must）
+
+- 背景：DC-087～DC-089 只解决了「单页预览慢」与底层取页能力，要在一册里逐页设计、混用旧稿素材与新写内容、把说明交给 AI 补全，还需要整册数据模型、画布界面与多页导出。
+- 方案来源：`local/deck-redesign/plan.md` 的 P2（整册模型与工作台）、P3（多页导出）、P4（画布预研）、P5（AI 版位补全）。
+- 已实现：
+  - 整册模型与文件：`deckModel.ts`（v2 数据结构、EMU 坐标、原位换算、吸附参考线、序列化与校验）、`deckFile.ts`（`.dcdeck` 读写、写入前比对修改时间）、`deckStore.ts`（zustand 状态、60 步撤销重做、页与元素操作，无 localStorage 持久化——数据只在文件里）。
+  - 界面：`DeckWorkbench.tsx` 三栏工作台（页列表 / 画布 / 检查栏）、`DeckPageCanvas.tsx`（等比缩放舞台、拖动与缩放、吸附线、旧稿元素按源页图裁切显示）、`DeckBookPreview.tsx`（应用内整册预览）、`DeckDraftDialog` 保留为「旧版单页草稿」入口。
+  - 三种使用方式：`useDeckSourcePicker.ts` 新增「原位加入本页 / 原位加入新页 / 文字写入本页」，`DeckSourcePreview.tsx` 相应按钮；画布自由摆放；`deckAi.ts` 的版位补全（JSON 契约、按版位 id 白名单、按 kind 截断、外发前确认）。
+  - 多页导出：`deck_book.py`（按页序在模板副本里逐页建页、旧稿素材经迷你稿 COM 复制原生对象、文字与 AI 内容写可编辑文本/真表格、备注页、导出后核对页数与每页对象）；`cli.py` 的 `deck-export` 接受 `{"deck": …}` 整册载荷，`--template` 变为可选；前端 `useDeckBookExport.ts` 串行排队后调用并显示进度。
+- 验收（命令行，WPS COM，本机 195 MB 样例稿）：
+  - 3 页样例（1 页旧稿原位素材 + 1 页新写文字 + 1 页 AI 标题与要点）导出成功：`pages: 3`、`elements: 5`、引擎 WPS 演示、耗时 2.55 秒；导出稿用 `deck-render` 出图逐页目视核对，旧稿图片为原生 `pic`、文字与要点为可编辑文本框且位置/尺寸与草稿坐标一致（示例 610000 EMU 落为 609600，磅取整误差 <1/100 像素）；待补版位未导出；两页备注生成了 `notesSlide` 部件。
+  - 单元测试：`test_deck_book` 14 项通过（载荷校验、页面尺寸回退、EMU 换算、AI 文本整理）。
+  - `pnpm typecheck` 通过。
+- 未测试：界面整体手测（工作台、画布拖动、AI 补全真实链路需用户自己的 AI 账号）；PowerPoint 引擎路径（本次 PowerPoint 尝试返回通用 COM 错误，回退到 WPS 成功，P3 交接时需单独复查）；`.dcdeck` 在文件树中的展示样式；整册 HTML 导出文件（当前只有应用内预览）。
 

@@ -38,6 +38,12 @@
   --dc-color-annotation-active: rgba(255, 166, 0, 0.6);
   /* 搜索结果中的命中文字，跟随强调色的浅底，在两种主题中自动适配。 */
   --dc-color-search-hit: var(--dc-color-accent-soft);
+  /* 整册画布：舞台纸张、待 AI 补全的版位、对齐线、AI 结果块。 */
+  --dc-color-deck-stage: #ffffff;
+  --dc-color-deck-slot-border: rgba(138, 92, 245, 0.55);
+  --dc-color-deck-slot-surface: rgba(138, 92, 245, 0.06);
+  --dc-color-deck-guide: #e93147;
+  --dc-color-deck-ai-surface: rgba(8, 185, 78, 0.06);
   --dc-color-document-search-current: var(--dc-color-annotation-active);
   --dc-color-code-surface: #f3f3f3;         /* 行内代码与代码块底色，需与白色正文区可分 */
   --dc-color-quote-bar: #e0e0e0;
@@ -177,6 +183,13 @@
   --dc-size-toggle-travel: 18px;
   --dc-size-chat-bubble-max: 90%;
   --dc-offset-follow-button: 160px;
+  --dc-size-deck-workbench: 1180px;         /* 整册工作台的最大宽度 */
+  --dc-size-deck-workbench-height: min(880px, calc(100dvh - 2 * var(--dc-space-md)));
+  --dc-size-deck-pages: 208px;              /* 整册工作台左侧页列表宽度 */
+  --dc-size-deck-thumb: 176px;              /* 页列表缩略图宽度 */
+  --dc-size-deck-inspector: 288px;          /* 整册工作台右侧检查栏宽度 */
+  --dc-size-deck-snap-threshold: 6px;       /* 画布吸附阈值（屏幕像素） */
+  --dc-size-deck-handle: 9px;               /* 画布控制柄边长 */
 
   /* 边框 */
   --dc-border-width: 1px;

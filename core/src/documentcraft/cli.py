@@ -104,8 +104,13 @@ def _build_parser() -> argparse.ArgumentParser:
         default="cached",
         help="cached：逐页使用单页迷你稿（默认）；legacy：直接打开源稿",
     )
-    export = commands.add_parser("deck-export", help="将单张汇报草稿按单位模板导出成可编辑 PPTX")
-    export.add_argument("--template", required=True, type=Path, help="单位 PPTX 模板")
+    export = commands.add_parser("deck-export", help="将汇报草稿导出成可编辑 PPTX（单页草稿或整册草稿）")
+    export.add_argument(
+        "--template",
+        type=Path,
+        default=None,
+        help="单位 PPTX 模板；整册草稿可省，按草稿里记录的模板或 16:9 页面尺寸生成",
+    )
     export.add_argument("--output", required=True, type=Path, help="新建 PPTX 文件")
     return parser
 
@@ -113,9 +118,23 @@ def _build_parser() -> argparse.ArgumentParser:
 def _run_editor_command(args: argparse.Namespace) -> dict:
     """执行阅读编辑器 sidecar 子命令。"""
     if args.command == "deck-export":
+        payload = _read_payload()
+        deck = payload.get("deck") if isinstance(payload, dict) else None
+        if isinstance(deck, dict):
+            from .deck_book import export_deck_book
+
+            template = args.template
+            if template is None:
+                declared = deck.get("template")
+                recorded = declared.get("path") if isinstance(declared, dict) else None
+                if isinstance(recorded, str) and Path(recorded).is_file():
+                    template = Path(recorded)
+            return export_deck_book(template, args.output, deck, _print_json)
+        if args.template is None:
+            raise ConversionError("单页草稿导出需要单位 PPTX 模板。")
         from .deck_export import export_deck
 
-        return export_deck(args.template, args.output, _read_payload(), _print_json)
+        return export_deck(args.template, args.output, payload, _print_json)
     if args.command == "deck-preview":
         from .deck_preview import preview_deck_slide
 

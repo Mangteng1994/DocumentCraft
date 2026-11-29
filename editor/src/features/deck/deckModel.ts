@@ -1,0 +1,537 @@
+import type { DeckAssetKind } from "./deckSource";
+import type { DeckAssetReference, DeckDraft } from "./deckDraft";
+
+/** 整册草稿文件格式标识，写进每份 `.dcdeck` 便于拒绝不认识的 JSON。 */
+export const DECK_FORMAT = "documentcraft.deck";
+
+/** 当前数据模型版本。读取时逐级升级，写回一律写这个版本。 */
+export const DECK_SCHEMA_VERSION = 2;
+
+/** 1 CSS px 等于 9525 EMU（96 DPI 的 CSS 参考像素），画布与文稿坐标换算用。 */
+export const EMU_PER_CSS_PX = 9525;
+
+/** 未选模板时的页面尺寸：16:9，与 PowerPoint 默认宽屏一致。 */
+export const DEFAULT_SLIDE_SIZE: SlideSize = { cx: 12192000, cy: 6858000 };
+
+export interface SlideSize {
+  cx: number;
+  cy: number;
+}
+
+/** 元素矩形，单位为目标页 EMU；`rot` 为角度。 */
+export interface DeckFrame {
+  x: number;
+  y: number;
+  cx: number;
+  cy: number;
+  rot: number;
+}
+
+/** 源对象在原页上的位置，用于原位换算；带原页尺寸。 */
+export interface DeckSourceFrame extends DeckFrame {
+  slideCx: number;
+  slideCy: number;
+}
+
+export interface DeckSourceRef {
+  path: string;
+  /** 工作区外的稿件存绝对路径，标记为外部引用。 */
+  external: boolean;
+  slideId: number;
+  /** 整页沿用时为 null。 */
+  shapeId: number | null;
+  kind: DeckAssetKind | "page";
+  fingerprint: string;
+  sourceRevision: string;
+  pageNumberHint: number;
+  pageTitleHint: string | null;
+  name: string;
+  summary: string;
+}
+
+/** 素材在导出时的处理方式：沿用槽位自动排版、原位、用户自由摆放。 */
+export type DeckPlacement = "auto" | "inplace" | "free";
+
+interface DeckElementBase {
+  id: string;
+  frame: DeckFrame | null;
+  locked: boolean;
+}
+
+/** 旧稿素材：从搜索命中的页面里点选的对象。 */
+export interface DeckSourceElement extends DeckElementBase {
+  origin: "source";
+  placement: DeckPlacement;
+  /** `native` 导出成原生对象，`snapshot` 导出成页图裁切。 */
+  render: "native" | "snapshot";
+  source: DeckSourceRef;
+  sourceFrame: DeckSourceFrame | null;
+}
+
+/** 新写文字。`markdown` 为空时是待填的空白文字框。 */
+export interface DeckTextElement extends DeckElementBase {
+  origin: "text";
+  role: "title" | "body" | "caption";
+  markdown: string;
+}
+
+/** 用户先定版位、写说明，留待 AI 补全。 */
+export interface DeckSlotElement extends DeckElementBase {
+  origin: "slot";
+  instruction: string;
+  expect: DeckSlotExpect[];
+}
+
+/** AI 按槽位说明生成的内容，保留来源槽位以便重做。 */
+export interface DeckAiElement extends DeckElementBase {
+  origin: "ai";
+  slotId: string;
+  kind: DeckAiKind;
+  content: DeckAiContent;
+  accepted: boolean;
+}
+
+export type DeckAiKind = "title" | "bullets" | "paragraph" | "table" | "callout";
+export type DeckSlotExpect = DeckAiKind;
+
+export interface DeckAiContent {
+  title?: string;
+  bullets?: string[];
+  paragraphs?: string[];
+  table?: { header: string[]; rows: string[][] };
+  callout?: string;
+}
+
+export type DeckElement = DeckSourceElement | DeckTextElement | DeckSlotElement | DeckAiElement;
+
+export type DeckPageAiStatus = "none" | "pending" | "done" | "failed";
+
+export interface DeckPage {
+  id: string;
+  title: string;
+  /** 页说明：给自己和 AI 看，不进 PPTX 正文。 */
+  note: string;
+  speakerNotes: string;
+  /** 版式在选模板时确定，导出只按名称和序号定位，避免导出与预览选到不同版式。 */
+  layout: { name: string; index: number } | null;
+  elements: DeckElement[];
+  ai: { status: DeckPageAiStatus; model: string; error: string; requestedAt: string | null };
+}
+
+export interface DeckTemplateRef {
+  path: string;
+  external: boolean;
+  revision: string;
+  slideSize: SlideSize;
+}
+
+export interface DeckDocument {
+  format: typeof DECK_FORMAT;
+  schemaVersion: number;
+  id: string;
+  title: string;
+  updatedAt: string;
+  template: DeckTemplateRef | null;
+  pages: DeckPage[];
+}
+
+/** 生成整册内唯一的元素或页面标识。 */
+export function newDeckId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `dc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export function emptyPageAi(): DeckPage["ai"] {
+  return { status: "none", model: "", error: "", requestedAt: null };
+}
+
+/** 新建一页。标题留空时用页码兜底由界面决定，模型层保持空字符串。 */
+export function createDeckPage(title = ""): DeckPage {
+  return {
+    id: newDeckId(),
+    title,
+    note: "",
+    speakerNotes: "",
+    layout: null,
+    elements: [],
+    ai: emptyPageAi(),
+  };
+}
+
+/** 新建一份整册，默认带一页，避免打开就是空白工作台。 */
+export function createDeck(title = ""): DeckDocument {
+  return {
+    format: DECK_FORMAT,
+    schemaVersion: DECK_SCHEMA_VERSION,
+    id: newDeckId(),
+    title,
+    updatedAt: nowIso(),
+    template: null,
+    pages: [createDeckPage()],
+  };
+}
+
+export function pageSize(deck: DeckDocument): SlideSize {
+  return deck.template?.slideSize ?? DEFAULT_SLIDE_SIZE;
+}
+
+/** 页面 CSS px 尺寸，画布舞台的固有尺寸。 */
+export function pageCssSize(size: SlideSize): { width: number; height: number } {
+  return {
+    width: size.cx / EMU_PER_CSS_PX,
+    height: size.cy / EMU_PER_CSS_PX,
+  };
+}
+
+/** EMU 矩形转成页面 CSS px，供画布与 HTML 预览直接写样式。 */
+export function frameToCss(frame: DeckFrame): { left: number; top: number; width: number; height: number; rotate: number } {
+  return {
+    left: frame.x / EMU_PER_CSS_PX,
+    top: frame.y / EMU_PER_CSS_PX,
+    width: frame.cx / EMU_PER_CSS_PX,
+    height: frame.cy / EMU_PER_CSS_PX,
+    rotate: frame.rot,
+  };
+}
+
+/** 指针坐标换算成 EMU；`scale` 是舞台当前的缩放倍数。 */
+export function pointerToEmu(offsetCssPx: number, scale: number): number {
+  return Math.round(offsetCssPx / scale * EMU_PER_CSS_PX);
+}
+
+/** 等比居中留边换算，用于原页尺寸与目标页尺寸不一致时的原位摆放。 */
+export function inplaceFrame(source: DeckSourceFrame, target: SlideSize): DeckFrame {
+  const scale = Math.min(target.cx / source.slideCx, target.cy / source.slideCy);
+  return {
+    x: Math.round((target.cx - source.slideCx * scale) / 2 + source.x * scale),
+    y: Math.round((target.cy - source.slideCy * scale) / 2 + source.y * scale),
+    cx: Math.round(source.cx * scale),
+    cy: Math.round(source.cy * scale),
+    rot: source.rot,
+  };
+}
+
+/** 页面尺寸变化时整体等比换算一个元素矩形。 */
+export function refitFrame(frame: DeckFrame, from: SlideSize, to: SlideSize): DeckFrame {
+  const source: DeckSourceFrame = { ...frame, slideCx: from.cx, slideCy: from.cy };
+  return inplaceFrame(source, to);
+}
+
+/** 把矩形夹在页面内，拖动和缩放后保证元素不会跑到页外。 */
+export function clampFrame(frame: DeckFrame, size: SlideSize): DeckFrame {
+  const cx = Math.max(1, Math.min(frame.cx, size.cx));
+  const cy = Math.max(1, Math.min(frame.cy, size.cy));
+  return {
+    x: Math.max(0, Math.min(frame.x, size.cx - cx)),
+    y: Math.max(0, Math.min(frame.y, size.cy - cy)),
+    cx,
+    cy,
+    rot: frame.rot,
+  };
+}
+
+/** 吸附用的一组候选坐标（EMU）。 */
+export interface DeckGuides {
+  vertical: number[];
+  horizontal: number[];
+}
+
+/** 页面边缘与中线的吸附参考。 */
+export function pageGuides(size: SlideSize): DeckGuides {
+  return {
+    vertical: [0, Math.round(size.cx / 2), size.cx],
+    horizontal: [0, Math.round(size.cy / 2), size.cy],
+  };
+}
+
+/** 收集其他元素的边缘与中线，作为吸附参考。 */
+export function elementGuides(elements: DeckElement[]): DeckGuides {
+  const vertical: number[] = [];
+  const horizontal: number[] = [];
+  for (const element of elements) {
+    if (!element.frame) {
+      continue;
+    }
+    const { x, y, cx, cy } = element.frame;
+    vertical.push(x, Math.round(x + cx / 2), x + cx);
+    horizontal.push(y, Math.round(y + cy / 2), y + cy);
+  }
+  return { vertical, horizontal };
+}
+
+/** 在阈值内吸附到最近的参考线，返回吸附后的位置与命中的参考线（用于画对齐线）。 */
+export function snapPosition(
+  value: number,
+  guides: number[],
+  threshold: number,
+): { value: number; guide: number | null } {
+  let best: number | null = null;
+  let bestDistance = threshold + 1;
+  for (const guide of guides) {
+    const distance = Math.abs(guide - value);
+    if (distance <= threshold && distance < bestDistance) {
+      best = guide;
+      bestDistance = distance;
+    }
+  }
+  if (best === null) {
+    return { value, guide: null };
+  }
+  return { value: best, guide: best };
+}
+
+/** 从草稿素材引用生成原位素材元素。 */
+export function sourceElementFromAsset(
+  asset: DeckAssetReference,
+  slideSize: SlideSize,
+  target: SlideSize,
+  bounds: { left: number; top: number; width: number; height: number; rotation: number } | null,
+): DeckSourceElement {
+  const sourceFrame: DeckSourceFrame | null = bounds
+    ? {
+        x: Math.round(bounds.left * slideSize.cx),
+        y: Math.round(bounds.top * slideSize.cy),
+        cx: Math.round(bounds.width * slideSize.cx),
+        cy: Math.round(bounds.height * slideSize.cy),
+        rot: bounds.rotation,
+        slideCx: slideSize.cx,
+        slideCy: slideSize.cy,
+      }
+    : null;
+  return {
+    id: newDeckId(),
+    origin: "source",
+    placement: sourceFrame ? "inplace" : "auto",
+    render: "native",
+    locked: false,
+    frame: sourceFrame ? inplaceFrame(sourceFrame, target) : null,
+    sourceFrame,
+    source: {
+      path: asset.path,
+      external: false,
+      slideId: asset.slideId,
+      shapeId: asset.shapeId,
+      kind: asset.kind,
+      fingerprint: asset.fingerprint,
+      sourceRevision: asset.sourceRevision,
+      pageNumberHint: asset.pageNumber,
+      pageTitleHint: asset.pageTitle,
+      name: asset.name,
+      summary: asset.summary,
+    },
+  };
+}
+
+/** 新建空白文字框；题目给定时直接写入内容。 */
+export function createTextElement(
+  frame: DeckFrame | null,
+  role: DeckTextElement["role"] = "body",
+  markdown = "",
+): DeckTextElement {
+  return { id: newDeckId(), origin: "text", role, markdown, frame, locked: false };
+}
+
+/** 新建等待 AI 补全的版位。 */
+export function createSlotElement(frame: DeckFrame | null, instruction = ""): DeckSlotElement {
+  return { id: newDeckId(), origin: "slot", instruction, expect: ["bullets"], frame, locked: false };
+}
+
+/** 由槽位生成 AI 元素占位，等结果回填。 */
+export function createAiElement(slot: DeckSlotElement): DeckAiElement {
+  return {
+    id: newDeckId(),
+    origin: "ai",
+    slotId: slot.id,
+    kind: slot.expect[0] ?? "bullets",
+    content: {},
+    accepted: false,
+    frame: slot.frame,
+    locked: false,
+  };
+}
+
+/** 元素实际使用的矩形：`frame` 为空时，原位素材按源页位置算出，其余返回 null（自动排版）。 */
+export function resolveFrame(element: DeckElement, deck: DeckDocument): DeckFrame | null {
+  if (element.frame) {
+    return element.frame;
+  }
+  if (element.origin === "source" && element.sourceFrame) {
+    return inplaceFrame(element.sourceFrame, pageSize(deck));
+  }
+  return null;
+}
+
+/** 元素在界面上显示的一句话摘要。 */
+export function elementLabel(element: DeckElement): string {
+  switch (element.origin) {
+    case "source":
+      return element.source.name;
+    case "text":
+      return element.markdown.trim().split(/\r?\n/)[0]?.slice(0, 40) || "空白文字框";
+    case "slot":
+      return element.instruction.trim().slice(0, 40) || "待 AI 补全的版位";
+    case "ai":
+      return `${element.kind} 结果`;
+  }
+}
+
+/** 校验整册结构，返回给人看的问题清单；空数组表示通过。 */
+export function validateDeck(deck: DeckDocument): string[] {
+  const problems: string[] = [];
+  if (deck.format !== DECK_FORMAT) {
+    problems.push("文件不是 DocumentCraft 整册草稿。");
+  }
+  if (!Number.isInteger(deck.schemaVersion) || deck.schemaVersion < 1) {
+    problems.push("缺少有效的 schemaVersion。");
+  }
+  if (deck.pages.length === 0) {
+    problems.push("整册至少需要一页。");
+  }
+  const ids = new Set<string>();
+  const size = pageSize(deck);
+  for (const [index, page] of deck.pages.entries()) {
+    if (ids.has(page.id)) {
+      problems.push(`第 ${index + 1} 页的标识重复。`);
+    }
+    ids.add(page.id);
+    for (const element of page.elements) {
+      if (ids.has(element.id)) {
+        problems.push(`第 ${index + 1} 页的素材标识重复：${elementLabel(element)}。`);
+      }
+      ids.add(element.id);
+      if (!element.frame) {
+        continue;
+      }
+      if (element.frame.cx <= 0 || element.frame.cy <= 0) {
+        problems.push(`第 ${index + 1} 页的「${elementLabel(element)}」宽高必须大于 0。`);
+      }
+      if (element.frame.x < 0 || element.frame.y < 0
+        || element.frame.x + element.frame.cx > size.cx
+        || element.frame.y + element.frame.cy > size.cy) {
+        problems.push(`第 ${index + 1} 页的「${elementLabel(element)}」超出页面范围。`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** 把 JSON 文本读成整册；格式或版本不认识时抛出可直接展示的错误。 */
+export function parseDeck(text: string): DeckDocument {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error("整册文件不是有效的 JSON。");
+  }
+  if (typeof raw !== "object" || raw === null) {
+    throw new Error("整册文件内容为空。");
+  }
+  const candidate = raw as Partial<DeckDocument>;
+  if (candidate.format !== DECK_FORMAT) {
+    throw new Error("整册文件缺少 DocumentCraft 整册标识，可能不是本程序生成的草稿。");
+  }
+  const version = candidate.schemaVersion ?? 0;
+  if (!Number.isInteger(version) || version < 1) {
+    throw new Error("整册文件缺少有效的 schemaVersion。");
+  }
+  if (version > DECK_SCHEMA_VERSION) {
+    throw new Error(`整册文件由更新版本创建（schemaVersion ${version}），请升级后再打开。`);
+  }
+  const migrated = migrateDeck(candidate as DeckDocument, version);
+  const problems = validateDeck(migrated);
+  if (problems.length > 0) {
+    throw new Error(problems[0]);
+  }
+  return migrated;
+}
+
+/** 迁移链：逐级升级到当前版本。目前只有 v1 → v2 的未来占位。 */
+function migrateDeck(deck: DeckDocument, version: number): DeckDocument {
+  let current = deck;
+  const steps: Record<number, (value: DeckDocument) => DeckDocument> = {};
+  for (let index = version; index < DECK_SCHEMA_VERSION; index += 1) {
+    const step = steps[index];
+    if (!step) {
+      throw new Error(`缺少 schemaVersion ${index} 到 ${index + 1} 的迁移步骤。`);
+    }
+    current = step(current);
+  }
+  return current;
+}
+
+/** 序列化整册，键顺序固定，便于在文本编辑器里对比差异。 */
+export function serializeDeck(deck: DeckDocument): string {
+  return `${JSON.stringify({ ...deck, schemaVersion: DECK_SCHEMA_VERSION, updatedAt: nowIso() }, null, 2)}\n`;
+}
+
+/** 把旧版单页草稿（localStorage）转成整册的一页，保留原素材顺序。 */
+export function deckFromLegacyDraft(draft: DeckDraft, size: SlideSize = DEFAULT_SLIDE_SIZE): DeckDocument {
+  const page = createDeckPage(draft.title);
+  page.elements = draft.assets.map((asset) => ({
+    id: newDeckId(),
+    origin: "source",
+    placement: "auto",
+    render: "native",
+    locked: false,
+    frame: null,
+    sourceFrame: null,
+    source: {
+      path: asset.path,
+      external: false,
+      slideId: asset.slideId,
+      shapeId: asset.shapeId,
+      kind: asset.kind,
+      fingerprint: asset.fingerprint,
+      sourceRevision: asset.sourceRevision,
+      pageNumberHint: asset.pageNumber,
+      pageTitleHint: asset.pageTitle,
+      name: asset.name,
+      summary: asset.summary,
+    },
+  }));
+  if (draft.markdown.trim()) {
+    page.elements.push(createTextElement(null, "body", draft.markdown));
+  }
+  const deck = createDeck(draft.title || "新汇报");
+  deck.pages = [page];
+  if (draft.template) {
+    deck.template = { path: draft.template, external: false, revision: "", slideSize: size };
+  }
+  return deck;
+}
+
+/** 统计整册状态，界面顶部的检查清单用。 */
+export function deckSummary(deck: DeckDocument): {
+  pages: number;
+  sources: number;
+  slots: number;
+  aiPending: number;
+  text: number;
+} {
+  let sources = 0;
+  let slots = 0;
+  let aiPending = 0;
+  let text = 0;
+  for (const page of deck.pages) {
+    for (const element of page.elements) {
+      if (element.origin === "source") {
+        sources += 1;
+      } else if (element.origin === "slot") {
+        slots += 1;
+      } else if (element.origin === "ai") {
+        if (!element.accepted) {
+          aiPending += 1;
+        }
+      } else {
+        text += 1;
+      }
+    }
+  }
+  return { pages: deck.pages.length, sources, slots, aiPending, text };
+}

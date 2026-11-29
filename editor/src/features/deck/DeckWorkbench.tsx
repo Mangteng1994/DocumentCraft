@@ -1,0 +1,738 @@
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronUp, Plus, RotateCcw, RotateCw, Save, Trash2, X } from "lucide-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { StatusLine } from "../../components/Dialog";
+import { fileName } from "../../paths";
+import { iconSize } from "../../styles/tokens";
+import { DeckBookPreview } from "./DeckBookPreview";
+import { confirmDeckAi, fillPageSlots, pendingSlots } from "./deckAi";
+import { useDeckDraft } from "./deckDraft";
+import { DECK_EXTENSION, isDeckPath } from "./deckFile";
+import {
+  DEFAULT_SLIDE_SIZE,
+  EMU_PER_CSS_PX,
+  createSlotElement,
+  createTextElement,
+  deckFromLegacyDraft,
+  deckSummary,
+  elementLabel,
+  pageCssSize,
+  pageSize,
+  type DeckAiKind,
+  type DeckDocument,
+  type DeckElement,
+  type DeckFrame,
+  type DeckPage,
+  type DeckSlotElement,
+  type DeckSourceElement,
+  type DeckTextElement,
+  type SlideSize,
+} from "./deckModel";
+import { DeckPageCanvas } from "./DeckPageCanvas";
+import { scanDeck } from "./deckScan";
+import { DECK_ASSET_LABELS } from "./deckSource";
+import { findPage, useDeckStore } from "./deckStore";
+import { useDeckBookExport } from "./useDeckBookExport";
+
+interface DeckWorkbenchProps {
+  workspace: string | null;
+  onClose: () => void;
+  /** 旧版单页草稿入口，回滚用。 */
+  onOpenLegacy: () => void;
+}
+
+const SLOT_KINDS: Array<{ value: DeckAiKind; label: string }> = [
+  { value: "title", label: "标题" },
+  { value: "bullets", label: "要点" },
+  { value: "paragraph", label: "段落" },
+  { value: "table", label: "表格" },
+  { value: "callout", label: "提示框" },
+];
+
+/** 元素默认落位：页面中部一个居中的矩形，方便直接拖动。 */
+function defaultFrame(size: SlideSize, widthRatio = 0.6, heightRatio = 0.24): DeckFrame {
+  const cx = Math.round(size.cx * widthRatio);
+  const cy = Math.round(size.cy * heightRatio);
+  return {
+    x: Math.round((size.cx - cx) / 2),
+    y: Math.round((size.cy - cy) / 2),
+    cx,
+    cy,
+    rot: 0,
+  };
+}
+
+const AI_STATUS_LABELS: Record<DeckPage["ai"]["status"], string> = {
+  none: "",
+  pending: "AI 正在补全本页",
+  done: "AI 已补全本页",
+  failed: "AI 补全失败",
+};
+
+function frameField(frame: DeckFrame, key: "x" | "y" | "cx" | "cy"): string {
+  return String(Math.round(frame[key] / EMU_PER_CSS_PX));
+}
+
+export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenchProps) {
+  const file = useDeckStore((state) => state.file);
+  const loading = useDeckStore((state) => state.loading);
+  const saving = useDeckStore((state) => state.saving);
+  const dirty = useDeckStore((state) => state.dirty);
+  const error = useDeckStore((state) => state.error);
+  const activePageId = useDeckStore((state) => state.activePageId);
+  const past = useDeckStore((state) => state.past);
+  const future = useDeckStore((state) => state.future);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const [previewing, setPreviewing] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const { draft } = useDeckDraft(workspace);
+  const bookExport = useDeckBookExport(workspace);
+
+  const deck = file?.deck ?? null;
+  const page = findPage(deck, activePageId);
+  const size = deck ? pageSize(deck) : DEFAULT_SLIDE_SIZE;
+  const selected = page?.elements.find((element) => element.id === selectedId) ?? null;
+  const summary = useMemo(() => (deck ? deckSummary(deck) : null), [deck]);
+
+  // 切页时清掉选中，避免选中态落到别的页的元素上。
+  useEffect(() => {
+    setSelectedId(null);
+    setNotice("");
+  }, [activePageId]);
+
+  const beginNew = async () => {
+    if (!workspace) {
+      return;
+    }
+    await useDeckStore.getState().create(workspace, "新汇报");
+  };
+
+  const openExisting = async () => {
+    const picked = await openDialog({
+      multiple: false,
+      directory: false,
+      filters: [{ name: "整册草稿", extensions: [DECK_EXTENSION.slice(1)] }],
+    });
+    if (typeof picked !== "string") {
+      return;
+    }
+    if (!isDeckPath(picked)) {
+      setNotice("请选择 .dcdeck 整册草稿。");
+      return;
+    }
+    await useDeckStore.getState().open(picked);
+  };
+
+  /** 把旧版单页草稿导入成一份整册，旧数据保留不删。 */
+  const importLegacyDraft = async () => {
+    if (!workspace) {
+      return;
+    }
+    const legacy = deckFromLegacyDraft(draft, size);
+    legacy.title = draft.title.trim() || "旧稿导入";
+    await useDeckStore.getState().create(workspace, legacy.title);
+    useDeckStore.getState().update((value) => {
+      value.pages = legacy.pages;
+      value.template = legacy.template;
+    });
+    setNotice(`已把旧版单页草稿导入为整册，共 ${legacy.pages.length} 页。旧草稿数据仍留在本机。`);
+  };
+
+  const chooseTemplate = async () => {
+    const picked = await openDialog({
+      multiple: false,
+      directory: false,
+      filters: [{ name: "PPTX", extensions: ["pptx"] }],
+    });
+    if (typeof picked !== "string") {
+      return;
+    }
+    setNotice("正在读取模板页面尺寸…");
+    try {
+      const scan = await scanDeck(picked);
+      const slideSize: SlideSize = { cx: scan.width, cy: scan.height };
+      useDeckStore.getState().update((value) => {
+        value.template = { path: picked, external: false, revision: scan.revision, slideSize };
+      });
+      useDeckStore.getState().resizePages(slideSize);
+      setNotice(`已选择模板 ${fileName(picked)}，页面尺寸 ${slideSize.cx} × ${slideSize.cy} EMU。`);
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      setNotice(`读取模板失败：${message}`);
+    }
+  };
+
+  const addText = (role: DeckTextElement["role"]) => {
+    if (!page) {
+      return;
+    }
+    const ratio = role === "title" ? [0.7, 0.14] : [0.6, 0.24];
+    const element = createTextElement(defaultFrame(size, ratio[0], ratio[1]), role, "");
+    useDeckStore.getState().addElement(page.id, element);
+    setSelectedId(element.id);
+  };
+
+  const addSlot = () => {
+    if (!page) {
+      return;
+    }
+    const element = createSlotElement(defaultFrame(size, 0.5, 0.3));
+    useDeckStore.getState().addElement(page.id, element);
+    setSelectedId(element.id);
+  };
+
+  const changeFrame = (elementId: string, frame: DeckFrame) => {
+    if (!page) {
+      return;
+    }
+    const element = page.elements.find((item) => item.id === elementId);
+    if (!element) {
+      return;
+    }
+    const patch: Record<string, unknown> = { frame };
+    if (element.origin === "source") {
+      patch.placement = "free";
+    }
+    useDeckStore.getState().updateElement(page.id, elementId, patch as Partial<DeckElement>);
+  };
+
+  const patchElement = (elementId: string, patch: Partial<DeckElement>) => {
+    if (!page) {
+      return;
+    }
+    useDeckStore.getState().updateElement(page.id, elementId, patch);
+  };
+
+  const removeElement = (elementId: string) => {
+    if (!page) {
+      return;
+    }
+    useDeckStore.getState().removeElement(page.id, elementId);
+    setSelectedId(null);
+  };
+
+  /** 把本页待补版位交给已配置的 AI。外发前先确认，返回结果写回页元素并标记状态。 */
+  const runAi = async () => {
+    if (!page || !deck) {
+      return;
+    }
+    const slots = pendingSlots(page);
+    if (slots.length === 0) {
+      setNotice("本页没有待补的版位。先加 AI 版位并写下这里的说明。");
+      return;
+    }
+    const confirmed = await confirmDeckAi(page, slots);
+    if (!confirmed) {
+      return;
+    }
+    setAiBusy(true);
+    setNotice("正在请 AI 补全本页…");
+    useDeckStore.getState().updatePage(page.id, {
+      ai: { ...page.ai, status: "pending", error: "", requestedAt: new Date().toISOString() },
+    });
+    try {
+      const result = await fillPageSlots(deck, page, size, slots);
+      useDeckStore.getState().update((value) => {
+        const target = value.pages.find((item) => item.id === page.id);
+        if (!target) {
+          return;
+        }
+        const filled = new Set(result.elements.map((element) => element.slotId));
+        target.elements = target.elements.filter((element) => (
+          element.origin === "ai" ? !(element.slotId && filled.has(element.slotId)) : true
+        ));
+        target.elements.push(...structuredClone(result.elements));
+        target.ai = {
+          ...target.ai,
+          status: "done",
+          error: result.skipped.length > 0 ? `未补全的版位：${result.skipped.join("、")}` : "",
+        };
+      });
+      const skipped = result.skipped.length > 0 ? `，${result.skipped.length} 个版位没有可用内容` : "";
+      setNotice(`AI 已补全 ${result.elements.length} 个版位${skipped}。确认无误后记得保存。`);
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      useDeckStore.getState().updatePage(page.id, {
+        ai: { ...page.ai, status: "failed", error: message },
+      });
+      setNotice(`AI 补全失败：${message}`);
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  if (!file || !deck) {
+    return (
+      <div className="dc-deck-workbench is-start" role="dialog" aria-label="组汇报">
+        <header className="dc-deck-workbench-bar">
+          <h2 className="dc-deck-workbench-title">组汇报</h2>
+          <button type="button" className="dc-icon-button" aria-label="关闭" onClick={onClose}>
+            <X size={iconSize.sm} />
+          </button>
+        </header>
+        <div className="dc-deck-start">
+          <p className="dc-deck-start-text">
+            一册汇报由多页组成：每页可以是旧稿里的原样素材、新写的文字，或者先留出版位与说明交给 AI 补全。
+            整册存成工作区里的一份 <code>.dcdeck</code> 草稿，随时可以继续改。
+          </p>
+          {workspace ? (
+            <div className="dc-deck-start-actions">
+              <button type="button" className="dc-button is-primary" onClick={() => void beginNew()} disabled={loading}>
+                新建整册
+              </button>
+              <button type="button" className="dc-button" onClick={() => void openExisting()} disabled={loading}>
+                打开整册文件
+              </button>
+              {draft.assets.length > 0 && (
+                <button type="button" className="dc-button" onClick={() => void importLegacyDraft()} disabled={loading}>
+                  导入旧版单页草稿（{draft.assets.length} 个素材）
+                </button>
+              )}
+              <button type="button" className="dc-button" onClick={onOpenLegacy}>
+                旧版单页草稿
+              </button>
+            </div>
+          ) : (
+            <StatusLine text="打开一个工作区后可以新建整册草稿。" />
+          )}
+          {loading && <StatusLine text="正在处理…" />}
+          {error && <div role="alert"><StatusLine text={error} tone="error" /></div>}
+        </div>
+      </div>
+    );
+  }
+
+  const css = pageCssSize(size);
+
+  return (
+    <div className="dc-deck-workbench" role="dialog" aria-label="组汇报整册">
+      <header className="dc-deck-workbench-bar">
+        <input
+          className="dc-input dc-deck-title-input"
+          value={deck.title}
+          aria-label="整册标题"
+          onChange={(event) => useDeckStore.getState().update((value) => {
+            value.title = event.target.value;
+          })}
+        />
+        <span className="dc-deck-workbench-path" title={file.path}>{fileName(file.path)}{dirty ? " · 未保存" : ""}</span>
+        {summary && (
+          <span className="dc-deck-workbench-meta">
+            {summary.pages} 页 · 旧稿 {summary.sources} · 新写 {summary.text} · 待补 {summary.slots + summary.aiPending}
+          </span>
+        )}
+        <span className="dc-ribbon-spacer" />
+        <button
+          type="button"
+          className="dc-icon-button"
+          aria-label="撤销"
+          title="撤销"
+          disabled={past.length === 0}
+          onClick={() => useDeckStore.getState().undo()}
+        >
+          <RotateCcw size={iconSize.sm} />
+        </button>
+        <button
+          type="button"
+          className="dc-icon-button"
+          aria-label="重做"
+          title="重做"
+          disabled={future.length === 0}
+          onClick={() => useDeckStore.getState().redo()}
+        >
+          <RotateCw size={iconSize.sm} />
+        </button>
+        <button type="button" className="dc-button" onClick={() => setPreviewing(true)}>整册预览</button>
+        <button
+          type="button"
+          className="dc-button"
+          disabled={bookExport.busy}
+          title="按草稿坐标逐页生成 PPTX：旧稿素材仍是原生对象，文字与 AI 内容是可编辑文本"
+          onClick={() => void bookExport.start(deck)}
+        >
+          {bookExport.busy ? "导出中…" : "导出 PPTX"}
+        </button>
+        <button
+          type="button"
+          className="dc-button is-primary"
+          disabled={saving}
+          onClick={() => void useDeckStore.getState().save()}
+        >
+          <Save size={iconSize.sm} /> {saving ? "保存中…" : "保存"}
+        </button>
+        <button type="button" className="dc-icon-button" aria-label="关闭" onClick={onClose}>
+          <X size={iconSize.sm} />
+        </button>
+      </header>
+
+      <div className="dc-deck-workbench-body">
+        <aside className="dc-deck-pages" aria-label="页列表">
+          <div className="dc-deck-pages-head">
+            <span>页</span>
+            <button
+              type="button"
+              className="dc-icon-button"
+              aria-label="新增一页"
+              title="新增一页"
+              onClick={() => useDeckStore.getState().addPage(activePageId ?? undefined)}
+            >
+              <Plus size={iconSize.sm} />
+            </button>
+          </div>
+          <ol className="dc-deck-page-list">
+            {deck.pages.map((item, index) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className={`dc-deck-page-item${item.id === activePageId ? " is-active" : ""}`}
+                  onClick={() => useDeckStore.getState().setActivePage(item.id)}
+                >
+                  <span className="dc-deck-page-index">{index + 1}</span>
+                  <span className="dc-deck-page-title">{item.title || "未命名页"}</span>
+                  <span className="dc-deck-page-count">{item.elements.length}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="dc-deck-pages-actions">
+            <button
+              type="button"
+              className="dc-link-button"
+              onClick={() => useDeckStore.getState().duplicatePage(activePageId ?? "")}
+            >
+              复制本页
+            </button>
+            <button
+              type="button"
+              className="dc-link-button"
+              disabled={deck.pages.length <= 1}
+              onClick={() => useDeckStore.getState().deletePage(activePageId ?? "")}
+            >
+              删除本页
+            </button>
+            <button
+              type="button"
+              className="dc-icon-button"
+              aria-label="上移本页"
+              disabled={!activePageId || deck.pages[0]?.id === activePageId}
+              onClick={() => {
+                const index = deck.pages.findIndex((item) => item.id === activePageId);
+                useDeckStore.getState().movePage(activePageId ?? "", index - 1);
+              }}
+            >
+              <ChevronUp size={iconSize.sm} />
+            </button>
+            <button
+              type="button"
+              className="dc-icon-button"
+              aria-label="下移本页"
+              disabled={!activePageId || deck.pages[deck.pages.length - 1]?.id === activePageId}
+              onClick={() => {
+                const index = deck.pages.findIndex((item) => item.id === activePageId);
+                useDeckStore.getState().movePage(activePageId ?? "", index + 1);
+              }}
+            >
+              <ChevronDown size={iconSize.sm} />
+            </button>
+          </div>
+        </aside>
+
+        <section className="dc-deck-canvas-area" aria-label="画布">
+          <div className="dc-deck-canvas-toolbar">
+            <button type="button" className="dc-button" onClick={() => addText("title")}>加标题</button>
+            <button type="button" className="dc-button" onClick={() => addText("body")}>加正文</button>
+            <button type="button" className="dc-button" onClick={addSlot}>加 AI 版位</button>
+            <button
+              type="button"
+              className="dc-button"
+              disabled={aiBusy || !page || pendingSlots(page).length === 0}
+              title="把本页版位的说明交给「设置 → AI 连接」里配置的 AI，结果写入对应版位"
+              onClick={() => void runAi()}
+            >
+              {aiBusy ? "AI 补全中…" : "AI 补全本页"}
+            </button>
+            <button type="button" className="dc-button" onClick={() => void chooseTemplate()}>选择单位模板</button>
+            <span className="dc-deck-canvas-hint">
+              {Math.round(css.width)} × {Math.round(css.height)} px
+              {deck.template ? ` · ${fileName(deck.template.path)}` : " · 未选模板"}
+            </span>
+          </div>
+          {page ? (
+            <DeckPageCanvas
+              key={page.id}
+              deck={deck}
+              page={page}
+              selectedId={selectedId}
+              index={deck.pages.findIndex((item) => item.id === page.id)}
+              onSelect={setSelectedId}
+              onFrameChange={changeFrame}
+            />
+          ) : (
+            <StatusLine text="还没有选中页。" />
+          )}
+          {notice && <div role="status"><StatusLine text={notice} /></div>}
+          {bookExport.progress && <div role="status"><StatusLine text={bookExport.progress} /></div>}
+          {bookExport.result && (
+            <div role="status">
+              <StatusLine
+                text={`已导出 ${bookExport.result.pages} 页、${bookExport.result.elements} 个对象（${bookExport.result.engine}）。`}
+              />
+              <button type="button" className="dc-link-button" onClick={() => void bookExport.showOutput()}>
+                打开所在文件夹
+              </button>
+            </div>
+          )}
+          {bookExport.error && <div role="alert"><StatusLine text={bookExport.error} tone="error" /></div>}
+          {error && <div role="alert"><StatusLine text={error} tone="error" /></div>}
+        </section>
+
+        <aside className="dc-deck-inspector" aria-label="本页与选中素材">
+          {page && (
+            <PageField page={page} onChange={(patch) => useDeckStore.getState().updatePage(page.id, patch)} />
+          )}
+          <div className="dc-deck-inspector-section">
+            <h3 className="dc-deck-inspector-title">本页素材</h3>
+            {page && page.elements.length > 0 ? (
+              <ul className="dc-deck-element-list">
+                {page.elements.map((element) => (
+                  <li key={element.id}>
+                    <button
+                      type="button"
+                      className={`dc-deck-element-item${element.id === selectedId ? " is-active" : ""}`}
+                      onClick={() => setSelectedId(element.id)}
+                    >
+                      <span className="dc-deck-element-origin">{originLabel(element)}</span>
+                      <span className="dc-deck-element-name">{elementLabel(element)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <StatusLine text="这一页还是空的。可从搜索结果里加入旧稿素材，或加文字与 AI 版位。" />
+            )}
+          </div>
+          {selected && page && (
+            <ElementInspector
+              element={selected}
+              onChange={(patch) => patchElement(selected.id, patch)}
+              onRemove={() => removeElement(selected.id)}
+            />
+          )}
+        </aside>
+      </div>
+
+      {previewing && (
+        <DeckBookPreview deck={deck} onClose={() => setPreviewing(false)} />
+      )}
+    </div>
+  );
+}
+
+function originLabel(element: DeckElement): string {
+  if (element.origin === "source") {
+    return DECK_ASSET_LABELS[element.source.kind as keyof typeof DECK_ASSET_LABELS] ?? "旧稿";
+  }
+  if (element.origin === "text") {
+    return "新写";
+  }
+  if (element.origin === "slot") {
+    return "待补";
+  }
+  return "AI";
+}
+
+function PageField({ page, onChange }: { page: DeckPage; onChange: (patch: Partial<DeckPage>) => void }) {
+  return (
+    <div className="dc-deck-inspector-section">
+      <h3 className="dc-deck-inspector-title">本页</h3>
+      <label className="dc-deck-field">
+        <span>页标题</span>
+        <input
+          className="dc-input"
+          value={page.title}
+          onChange={(event) => onChange({ title: event.target.value })}
+        />
+      </label>
+      <label className="dc-deck-field">
+        <span>页说明（给自己和 AI 看）</span>
+        <textarea
+          className="dc-input dc-textarea is-short"
+          value={page.note}
+          onChange={(event) => onChange({ note: event.target.value })}
+        />
+      </label>
+      <label className="dc-deck-field">
+        <span>演讲者备注</span>
+        <textarea
+          className="dc-input dc-textarea is-short"
+          value={page.speakerNotes}
+          onChange={(event) => onChange({ speakerNotes: event.target.value })}
+        />
+      </label>
+      {page.ai.status !== "none" && (
+        <p className="dc-deck-inspector-note">
+          {AI_STATUS_LABELS[page.ai.status]}
+          {page.ai.error ? `：${page.ai.error}` : ""}
+        </p>
+      )}
+    </div>
+  );
+}
+
+interface ElementInspectorProps {
+  element: DeckElement;
+  onChange: (patch: Partial<DeckElement>) => void;
+  onRemove: () => void;
+}
+
+function ElementInspector({ element, onChange, onRemove }: ElementInspectorProps) {
+  const frame = element.frame;
+  const setFrameKey = (key: "x" | "y" | "cx" | "cy", raw: string) => {
+    const value = Number.parseInt(raw, 10);
+    if (!Number.isFinite(value) || !frame) {
+      return;
+    }
+    onChange({ frame: { ...frame, [key]: Math.round(value * EMU_PER_CSS_PX) } } as Partial<DeckElement>);
+  };
+  return (
+    <div className="dc-deck-inspector-section">
+      <h3 className="dc-deck-inspector-title">选中：{originLabel(element)}</h3>
+      {frame ? (
+        <div className="dc-deck-frame-grid">
+          {(["x", "y", "cx", "cy"] as const).map((key) => (
+            <label key={key} className="dc-deck-field is-compact">
+              <span>{key === "cx" ? "宽" : key === "cy" ? "高" : key.toUpperCase()}</span>
+              <input
+                className="dc-input"
+                type="number"
+                value={frameField(frame, key)}
+                onChange={(event) => setFrameKey(key, event.target.value)}
+              />
+            </label>
+          ))}
+        </div>
+      ) : (
+        <StatusLine text="这一项按目标页自动排版，位置由导出时的版式决定。" />
+      )}
+      {element.origin === "source" && (
+        <SourceInspector element={element} onChange={onChange} />
+      )}
+      {element.origin === "text" && (
+        <label className="dc-deck-field">
+          <span>内容（Markdown）</span>
+          <textarea
+            className="dc-input dc-textarea"
+            value={element.markdown}
+            onChange={(event) => onChange({ markdown: event.target.value } as Partial<DeckElement>)}
+          />
+        </label>
+      )}
+      {element.origin === "slot" && (
+        <SlotInspector element={element} onChange={onChange} />
+      )}
+      <button type="button" className="dc-button is-danger" onClick={onRemove}>
+        <Trash2 size={iconSize.sm} /> 移除这一项
+      </button>
+    </div>
+  );
+}
+
+function SourceInspector({
+  element,
+  onChange,
+}: {
+  element: DeckSourceElement;
+  onChange: (patch: Partial<DeckElement>) => void;
+}) {
+  return (
+    <div className="dc-deck-inspector-block">
+      <p className="dc-deck-inspector-note" title={element.source.path}>
+        {fileName(element.source.path)} · 第 {element.source.pageNumberHint} 页
+        {element.source.pageTitleHint ? ` · ${element.source.pageTitleHint}` : ""}
+      </p>
+      <label className="dc-deck-field">
+        <span>摆放方式</span>
+        <select
+          className="dc-input"
+          value={element.placement}
+          onChange={(event) => onChange({ placement: event.target.value } as Partial<DeckElement>)}
+        >
+          <option value="inplace">原位（保持源页中的相对位置）</option>
+          <option value="free">自由摆放（按当前矩形）</option>
+          <option value="auto">自动排版（交给导出时的版式）</option>
+        </select>
+      </label>
+      <label className="dc-deck-field">
+        <span>导出方式</span>
+        <select
+          className="dc-input"
+          value={element.render}
+          onChange={(event) => onChange({ render: event.target.value } as Partial<DeckElement>)}
+        >
+          <option value="native">原生对象（可编辑）</option>
+          <option value="snapshot">页图裁切（保真优先）</option>
+        </select>
+      </label>
+      {!element.frame && (
+        <button
+          type="button"
+          className="dc-link-button"
+          onClick={() => onChange({ placement: "free" } as Partial<DeckElement>)}
+        >
+          当前按自动排版，改为自由摆放到画布上
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SlotInspector({
+  element,
+  onChange,
+}: {
+  element: DeckSlotElement;
+  onChange: (patch: Partial<DeckElement>) => void;
+}) {
+  const toggle = (kind: DeckAiKind) => {
+    const next = element.expect.includes(kind)
+      ? element.expect.filter((item) => item !== kind)
+      : [...element.expect, kind];
+    onChange({ expect: next } as Partial<DeckElement>);
+  };
+  return (
+    <div className="dc-deck-inspector-block">
+      <label className="dc-deck-field">
+        <span>这里要写什么</span>
+        <textarea
+          className="dc-input dc-textarea"
+          value={element.instruction}
+          placeholder="例如：用三句话说明本项目的创新点，面向高速公路改扩建的施工组织"
+          onChange={(event) => onChange({ instruction: event.target.value } as Partial<DeckElement>)}
+        />
+      </label>
+      <div className="dc-deck-field">
+        <span>期望内容</span>
+        <div className="dc-deck-kind-row">
+          {SLOT_KINDS.map((kind) => (
+            <label key={kind.value} className="dc-deck-kind">
+              <input
+                type="checkbox"
+                checked={element.expect.includes(kind.value)}
+                onChange={() => toggle(kind.value)}
+              />
+              {kind.label}
+            </label>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 供其他模块复用的整册打开入口：把路径交给 store。 */
+export async function openDeckInWorkbench(path: string): Promise<void> {
+  await useDeckStore.getState().open(path);
+}
+
+export type { DeckDocument, DeckPage };

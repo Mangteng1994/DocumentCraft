@@ -1,0 +1,489 @@
+"""把整册 .dcdeck 草稿导出成一份多页 PPTX。
+
+坐标系只用草稿里的 EMU：页码顺序、每页元素的位置与大小都由草稿决定，
+不再像单页导出那样由模板版式重新分配版位。旧稿素材用 COM 从源稿
+（经单页迷你稿加速）复制原生对象，文字与 AI 内容写成可编辑文本框。
+"""
+
+import os
+import shutil
+import zipfile
+from contextlib import suppress
+from dataclasses import dataclass, field
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any, Callable, Iterator
+
+from .deck_preview import (
+    PRESENTATION,
+    _read_xml,
+    _revision,
+    is_owned_office_app,
+    quit_owned_office_app,
+)
+from .deck_minideck import build_minideck
+from .templates import ConversionError
+
+# 1 磅 = 12700 EMU；PPTX 的页面与对象尺寸都以磅为单位。
+EMU_PER_POINT = 12700.0
+PPTX_FILE_FORMAT = 24
+BLANK_LAYOUT = 12
+TRUE = -1
+FALSE = 0
+ROUNDED_RECTANGLE = 5
+DEFAULT_SLIDE_SIZE = {"cx": 12192000, "cy": 6858000}
+EXPORTABLE = ("source", "text", "ai")
+
+
+@dataclass
+class BookPage:
+    """一页待导出的内容。元素按草稿中的顺序，即自下而上的叠放顺序。"""
+
+    index: int
+    title: str
+    note: str
+    speaker_notes: str
+    elements: list[dict] = field(default_factory=list)
+
+
+def _points(emu: float) -> float:
+    """EMU 转磅。"""
+    return float(emu) / EMU_PER_POINT
+
+
+def _items(collection: Any) -> Iterator[Any]:
+    for index in range(1, int(collection.Count) + 1):
+        yield collection.Item(index)
+
+
+def _frame_of(element: dict) -> dict:
+    frame = element.get("frame")
+    if not isinstance(frame, dict):
+        return {}
+    values = {}
+    for key in ("x", "y", "cx", "cy"):
+        value = frame.get(key, 0)
+        if not isinstance(value, (int, float)):
+            raise ConversionError("整册草稿里有无效的元素位置。")
+        values[key] = value
+    return values
+
+
+def _slide_size(deck: dict) -> tuple[int, int]:
+    """从模板引用取页面尺寸，缺省按 16:9。"""
+    template = deck.get("template")
+    if isinstance(template, dict):
+        size = template.get("slideSize")
+        if isinstance(size, dict):
+            cx = size.get("cx")
+            cy = size.get("cy")
+            if isinstance(cx, int) and isinstance(cy, int) and cx > 0 and cy > 0:
+                return cx, cy
+    return DEFAULT_SLIDE_SIZE["cx"], DEFAULT_SLIDE_SIZE["cy"]
+
+
+def _book_pages(deck: dict) -> list[BookPage]:
+    """校验整册草稿并取出可导出的页。"""
+    if not isinstance(deck, dict):
+        raise ConversionError("整册草稿数据格式无效。")
+    if deck.get("format") != "documentcraft.deck":
+        raise ConversionError("这不是 DocumentCraft 的整册草稿。")
+    version = deck.get("schemaVersion")
+    if not isinstance(version, int) or version < 1:
+        raise ConversionError("整册草稿版本无效。")
+    pages = deck.get("pages")
+    if not isinstance(pages, list) or not pages:
+        raise ConversionError("整册草稿还没有任何页。")
+    result = []
+    for index, page in enumerate(pages):
+        if not isinstance(page, dict):
+            raise ConversionError(f"第 {index + 1} 页数据无效。")
+        elements = page.get("elements")
+        if not isinstance(elements, list):
+            raise ConversionError(f"第 {index + 1} 页缺少元素列表。")
+        usable = [element for element in elements
+                  if isinstance(element, dict) and element.get("origin") in EXPORTABLE]
+        result.append(BookPage(
+            index=index,
+            title=str(page.get("title") or ""),
+            note=str(page.get("note") or ""),
+            speaker_notes=str(page.get("speakerNotes") or ""),
+            elements=usable,
+        ))
+    return result
+
+
+@dataclass
+class _Source:
+    """一份源稿里的一页，按需抽取迷你稿后再打开。"""
+
+    presentation: Any
+    slide: Any
+
+
+class _SourceCache:
+    """按（源稿，页）缓存打开的源页，避免整册导出时反复开 200 MB 的稿子。"""
+
+    def __init__(self, app: Any, directory: Path, com_error: type[Exception]) -> None:
+        self._app = app
+        self._directory = directory
+        self._com_error = com_error
+        self._opened: dict[tuple[str, int], _Source] = {}
+
+    def slide(self, path: Path, slide_id: int, number: int) -> Any:
+        key = (os.path.normcase(str(path)), slide_id)
+        existing = self._opened.get(key)
+        if existing is not None:
+            return existing.slide
+        target = self._directory / f"source-{len(self._opened)}.pptx"
+        build_minideck(path, slide_id, target)
+        presentation = self._app.Presentations.Open(str(target), FALSE, FALSE, FALSE)
+        try:
+            slide = presentation.Slides.Item(1)
+            if int(slide.SlideID) != slide_id:
+                raise ConversionError(f"源稿第 {number} 页在抽取后 ID 不一致。")
+        except self._com_error:
+            with suppress(self._com_error):
+                presentation.Close()
+            raise ConversionError(f"无法打开源稿第 {number} 页。") from None
+        self._opened[key] = _Source(presentation, slide)
+        return slide
+
+    def close(self) -> None:
+        for source in self._opened.values():
+            with suppress(self._com_error):
+                source.presentation.Close()
+        self._opened.clear()
+
+
+def _shape_by_id(slide: Any, shape_id: int, com_error: type[Exception]) -> Any:
+    for shape in _items(slide.Shapes):
+        try:
+            current = int(shape.Id)
+        except (com_error, AttributeError, TypeError):
+            continue
+        if current == shape_id:
+            return shape
+    return None
+
+
+def _place(shape: Any, frame: dict) -> None:
+    """把对象摆到草稿坐标上；宽高为 0 时只改位置。"""
+    if not frame:
+        return
+    shape.Left = _points(frame["x"])
+    shape.Top = _points(frame["y"])
+    if frame["cx"] > 0:
+        shape.Width = _points(frame["cx"])
+    if frame["cy"] > 0:
+        shape.Height = _points(frame["cy"])
+
+
+def _paste_source(
+    slide: Any,
+    element: dict,
+    sources: _SourceCache,
+    warnings: list[str],
+) -> None:
+    """从源页复制原生对象，再按草稿坐标摆好。"""
+    source = element.get("source")
+    if not isinstance(source, dict):
+        warnings.append("有一个旧稿素材缺少来源信息，已跳过。")
+        return
+    path = source.get("path")
+    slide_id = source.get("slideId")
+    shape_id = source.get("shapeId")
+    label = str(source.get("name") or "旧稿素材")
+    if not isinstance(path, str) or not isinstance(slide_id, int) or not isinstance(shape_id, int):
+        warnings.append(f"「{label}」的来源信息不完整，已跳过。")
+        return
+    try:
+        source_slide = sources.slide(Path(path), slide_id, int(source.get("pageNumberHint") or 1))
+    except ConversionError as error:
+        warnings.append(f"「{label}」：{error}")
+        return
+    shape = _shape_by_id(source_slide, shape_id, sources._com_error)
+    if shape is None:
+        warnings.append(f"「{label}」在源稿中已找不到，已跳过。")
+        return
+    shape.Copy()
+    pasted = slide.Shapes.Paste()
+    target = pasted.Item(1) if hasattr(pasted, "Count") else pasted
+    _place(target, _frame_of(element))
+    if element.get("render") == "snapshot":
+        warnings.append(f"「{label}」按原生对象导出（快照方式暂未单独截图）。")
+
+
+def _write_textbox(slide: Any, frame: dict, text: str, size: float, bold: bool = False) -> Any:
+    """在草稿坐标上写一个可编辑文本框。"""
+    shape = slide.Shapes.AddTextbox(1, _points(frame["x"]), _points(frame["y"]),
+                                    max(1.0, _points(frame["cx"])), max(1.0, _points(frame["cy"])))
+    # 主题会为新形状套上默认填充与描边，文字框必须显式去掉，否则整块变成色块。
+    shape.Fill.Visible = FALSE
+    shape.Line.Visible = FALSE
+    shape.TextFrame.WordWrap = TRUE
+    run = shape.TextFrame.TextRange
+    run.Text = text
+    run.Font.Size = size
+    run.Font.Bold = TRUE if bold else FALSE
+    # 写入文字前后演示软件都会按内容自动调整文本框高度，最后再把草稿里的高度写回。
+    shape.TextFrame.AutoSize = FALSE
+    if frame["cy"] > 0:
+        shape.Height = max(1.0, _points(frame["cy"]))
+    return shape
+
+
+def _ai_text(element: dict) -> tuple[str, bool, float]:
+    """把 AI 内容整理成文本、是否加粗与建议字号。"""
+    content = element.get("content") if isinstance(element.get("content"), dict) else {}
+    kind = element.get("kind")
+    if kind == "title":
+        return str(content.get("title") or ""), True, 28.0
+    if kind == "bullets":
+        bullets = [str(item) for item in content.get("bullets") or [] if str(item).strip()]
+        return "\n".join(f"• {item}" for item in bullets), False, 18.0
+    if kind == "paragraph":
+        paragraphs = [str(item) for item in content.get("paragraphs") or [] if str(item).strip()]
+        return "\n".join(paragraphs), False, 16.0
+    if kind == "callout":
+        return str(content.get("callout") or ""), False, 16.0
+    table = content.get("table")
+    if isinstance(table, dict):
+        rows = [" | ".join(str(cell) for cell in table.get("header") or [])]
+        for row in table.get("rows") or []:
+            rows.append(" | ".join(str(cell) for cell in row))
+        return "\n".join(rows), False, 14.0
+    return "", False, 16.0
+
+
+def _write_table(slide: Any, frame: dict, table: dict) -> bool:
+    """AI 表格按真表格写入；形状不合法时返回 False 交给文本框兜底。"""
+    header = [str(cell) for cell in table.get("header") or []]
+    rows = [[str(cell) for cell in row] for row in table.get("rows") or []]
+    columns = len(header)
+    if columns == 0 or not rows:
+        return False
+    shape = slide.Shapes.AddTable(len(rows) + 1, columns, _points(frame["x"]), _points(frame["y"]),
+                                  max(1.0, _points(frame["cx"])), max(1.0, _points(frame["cy"])))
+    for column, text in enumerate(header, start=1):
+        shape.Table.Cell(1, column).Shape.TextFrame.TextRange.Text = text
+    for offset, row in enumerate(rows, start=1):
+        for column in range(1, columns + 1):
+            text = row[column - 1] if column - 1 < len(row) else ""
+            shape.Table.Cell(offset + 1, column).Shape.TextFrame.TextRange.Text = text
+    return True
+
+
+def _write_ai(slide: Any, element: dict, warnings: list[str]) -> None:
+    frame = _frame_of(element)
+    content = element.get("content") if isinstance(element.get("content"), dict) else {}
+    table = content.get("table")
+    if element.get("kind") == "table" and isinstance(table, dict) and _write_table(slide, frame, table):
+        return
+    text, bold, size = _ai_text(element)
+    if not text.strip():
+        warnings.append("有一个 AI 元素没有内容，已跳过。")
+        return
+    if element.get("kind") == "callout":
+        shape = slide.Shapes.AddShape(ROUNDED_RECTANGLE, _points(frame["x"]), _points(frame["y"]),
+                                      max(1.0, _points(frame["cx"])), max(1.0, _points(frame["cy"])))
+        run = shape.TextFrame.TextRange
+        run.Text = text
+        run.Font.Size = size
+        return
+    _write_textbox(slide, frame, text, size, bold)
+
+
+def _write_text_element(slide: Any, element: dict) -> None:
+    frame = _frame_of(element)
+    text = str(element.get("markdown") or "")
+    if not text.strip():
+        return
+    size = 28.0 if element.get("role") == "title" else 16.0
+    if element.get("role") == "caption":
+        size = 12.0
+    _write_textbox(slide, frame, text, size, element.get("role") == "title")
+
+
+def _clear_slide(slide: Any) -> None:
+    """删掉新建页上的空占位符，避免演示软件显示「单击此处添加文本」。"""
+    for index in range(int(slide.Shapes.Count), 0, -1):
+        shape = slide.Shapes.Item(index)
+        with suppress(Exception):
+            if int(shape.Type) == 14:
+                shape.Delete()
+
+
+def _blank_layout(document: Any) -> Any:
+    """挑一个占位符最少的版式当白纸。"""
+    best = None
+    best_count = None
+    try:
+        layouts = document.Designs.Item(1).SlideMaster.CustomLayouts
+    except Exception:
+        return None
+    for layout in _items(layouts):
+        with suppress(Exception):
+            count = int(layout.Shapes.Count)
+            if best_count is None or count < best_count:
+                best = layout
+                best_count = count
+    return best
+
+
+def _add_page(document: Any) -> Any:
+    index = int(document.Slides.Count) + 1
+    layout = _blank_layout(document)
+    if layout is not None:
+        slide = document.Slides.AddSlide(index, layout)
+    else:
+        slide = document.Slides.Add(index, BLANK_LAYOUT)
+    _clear_slide(slide)
+    return slide
+
+
+def _set_notes(slide: Any, text: str) -> None:
+    """写演讲者备注；演示软件没有备注页时静默跳过。"""
+    if not text.strip():
+        return
+    with suppress(Exception):
+        slide.NotesPage.Shapes.Placeholders(2).TextFrame.TextRange.Text = text
+
+
+def _open_document(app: Any, template: Path | None, directory: Path, size: tuple[int, int]) -> Any:
+    """基于模板副本开一份文稿并清空自带页；保留母版、主题与页面尺寸来源。"""
+    if template is not None:
+        working = directory / "book-template.pptx"
+        shutil.copyfile(template, working)
+        document = app.Presentations.Open(str(working), FALSE, FALSE, FALSE)
+    else:
+        document = app.Presentations.Add()
+    for index in range(int(document.Slides.Count), 0, -1):
+        document.Slides.Item(index).Delete()
+    document.PageSetup.SlideWidth = _points(size[0])
+    document.PageSetup.SlideHeight = _points(size[1])
+    return document
+
+
+def _build_book(
+    app: Any, template: Path | None, directory: Path, pages: list[BookPage], size: tuple[int, int],
+    emit: Callable[[dict], None], warnings: list[str],
+) -> Path:
+    """在一份文稿里逐页搭建整册，返回暂存的 PPTX。"""
+    import pythoncom
+
+    com_error = pythoncom.com_error
+    document = _open_document(app, template, directory, size)
+    sources = _SourceCache(app, directory, com_error)
+    try:
+        for page in pages:
+            emit({"status": "progress", "stage": "page", "done": page.index, "total": len(pages)})
+            slide = _add_page(document)
+            for element in page.elements:
+                origin = element.get("origin")
+                if origin == "source":
+                    _paste_source(slide, element, sources, warnings)
+                elif origin == "text":
+                    _write_text_element(slide, element)
+                elif origin == "ai":
+                    _write_ai(slide, element, warnings)
+            _set_notes(slide, page.speaker_notes)
+        staged = directory / "book.pptx"
+        document.SaveAs(str(staged), PPTX_FILE_FORMAT)
+        return staged
+    finally:
+        sources.close()
+        with suppress(com_error):
+            document.Saved = TRUE
+        with suppress(com_error):
+            document.Close()
+
+
+def _check_book(staged: Path, pages: list[BookPage]) -> None:
+    """保存后核对页数与每页是否仍有内容，避免交出空壳文件。"""
+    with zipfile.ZipFile(staged) as package:
+        presentation = _read_xml(package, PRESENTATION)
+        slides = presentation.findall("./{*}sldIdLst/{*}sldId")
+        if len(slides) != len(pages):
+            raise ConversionError(f"导出文件有 {len(slides)} 页，应为 {len(pages)} 页。")
+        relations = _read_xml(package, "_rels/.rels")
+        if not any(entry.get("Type", "").endswith("/officeDocument") for entry in relations):
+            raise ConversionError("导出文件缺少演示文稿主关系。")
+        for index, page in enumerate(pages, start=1):
+            if not page.elements:
+                continue
+            part = f"ppt/slides/slide{index}.xml"
+            try:
+                slide = _read_xml(package, part)
+            except KeyError:
+                continue
+            tree = slide.find("./{*}cSld/{*}spTree")
+            if tree is None:
+                raise ConversionError(f"第 {index} 页在导出文件里没有内容。")
+            # 图片是 pic，表格和图表是 graphicFrame，组合是 grpSp，都要算作内容。
+            shapes = (tree.findall("./{*}sp") + tree.findall("./{*}pic")
+                      + tree.findall("./{*}graphicFrame") + tree.findall("./{*}grpSp"))
+            if page.elements and not shapes:
+                raise ConversionError(f"第 {index} 页的对象没有写进导出文件。")
+
+
+def export_deck_book(
+    template: Path | None, output: Path, deck: dict, emit: Callable[[dict], None]
+) -> dict:
+    """把整册草稿导出成多页 PPTX，拒绝覆盖任何已有路径。"""
+    output = output.absolute()
+    if output.suffix.lower() != ".pptx" or not output.parent.is_dir():
+        raise ConversionError("请选择有效的 PPTX 保存路径。")
+    if os.path.lexists(output):
+        raise ConversionError(f"输出已存在，请选择新文件名：{output}")
+    pages = _book_pages(deck)
+    size = _slide_size(deck)
+    if template is not None:
+        template = template.resolve(strict=True)
+        if template.suffix.lower() != ".pptx" or not template.is_file():
+            raise ConversionError(f"需要 PPTX 模板：{template}")
+    if os.name != "nt":
+        raise ConversionError("原生 PPTX 导出需要 Windows 上的 WPS 演示或 PowerPoint。")
+    total = sum(len(page.elements) for page in pages)
+    emit({"status": "progress", "stage": "resolve", "done": 0, "total": total})
+    try:
+        import pythoncom
+        from win32com.client import DispatchEx
+    except ImportError as error:
+        raise ConversionError("当前 docflow 缺少演示软件自动化组件。") from error
+    warnings: list[str] = []
+    errors: list[str] = []
+    pythoncom.CoInitialize()
+    try:
+        for program, label in (("KWPP.Application", "WPS 演示"), ("PowerPoint.Application", "PowerPoint")):
+            app = None
+            owned = False
+            try:
+                app = DispatchEx(program)
+                owned = is_owned_office_app(app, pythoncom.com_error)
+                with TemporaryDirectory(prefix=".documentcraft-book-", dir=output.parent) as folder:
+                    staged = _build_book(app, template, Path(folder), pages, size, emit, warnings)
+                    emit({"status": "progress", "stage": "verify", "done": total, "total": total})
+                    _check_book(staged, pages)
+                    try:
+                        os.rename(staged, output)
+                    except FileExistsError as error:
+                        raise ConversionError(f"输出已存在，请选择新文件名：{output}") from error
+                return {
+                    "status": "ok",
+                    "output": str(output),
+                    "engine": label,
+                    "pages": len(pages),
+                    "elements": total,
+                    "warnings": warnings,
+                }
+            except (ConversionError, pythoncom.com_error, AttributeError, OSError, ValueError) as error:
+                errors.append(f"{label}：{error}")
+            finally:
+                # 只退出自建实例；用户自己开着的演示软件不受影响。
+                if app is not None:
+                    quit_owned_office_app(app, owned, pythoncom.com_error)
+                app = None
+    finally:
+        pythoncom.CoUninitialize()
+    raise ConversionError("无法生成整册 PPTX。\n" + "\n".join(errors))

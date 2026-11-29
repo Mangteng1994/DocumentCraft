@@ -38,6 +38,8 @@ import {
   type DocumentSnapshot,
 } from "./editor/editorHandle";
 import { setAnnotationMeta, type Note, type NoteAnchor } from "./editor/annotations";
+import { isDeckPath } from "./features/deck/deckFile";
+import { useDeckStore } from "./features/deck/deckStore";
 import { fileName, joinPath, parentDirectory } from "./paths";
 import { imageReferenceTransaction, isManagedImage, registerImageRename, rewriteImageMarkdown } from "./editor/imageReferences";
 import { MAX_RECENT_WORKSPACES } from "./settings/schema";
@@ -345,6 +347,12 @@ async function activate(path: string, dirty: boolean): Promise<void> {
 export async function openDocument(path: string, options: { force?: boolean } = {}): Promise<boolean> {
   const store = useAppStore.getState();
   if (!options.force && path === store.filePath) {
+    return true;
+  }
+  // 整册草稿不是 Markdown，交给组汇报工作台打开，不占文档页签。
+  if (isDeckPath(path)) {
+    await useDeckStore.getState().open(path);
+    store.setOverlay({ kind: "deck" });
     return true;
   }
   const existing = store.tabs.find((tab) => tab.path === path);
