@@ -576,3 +576,10 @@
   font-size: var(--dc-font-size-sm);
   line-height: var(--dc-line-height-ui);
 }
+/* 整册未打开时，预览页里提示下一步用法的辅助文字 */
+.dc-deck-hint {
+  align-self: center;
+  color: var(--dc-color-ink-muted);
+  font-size: var(--dc-font-size-sm);
+  line-height: var(--dc-line-height-ui);
+}

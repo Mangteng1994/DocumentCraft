@@ -89,6 +89,7 @@
 | DC-092 | 整册 PPTX 导出与整册 HTML 预览 | 整册草稿按每页元素坐标导出成一份多页 PPTX：旧稿素材经迷你稿从源稿复制原生对象，新写文字与 AI 内容写成可编辑文本框/真表格，待补而未补的版位不导出，演讲者备注写入备注页；只用模板副本的母版与主题，源文件不被修改，拒绝覆盖已有文件，导出后核对页数与每页对象。同时提供应用内整册预览：按页序渲染全部页面，旧稿页用源页图裁切显示，新写与 AI 页直接渲染 DOM | 已实现并界面实测（GUI 导出 5 页成功、WPS 引擎；应用内整册预览已目视核对） · `core/src/documentcraft/deck_book.py`、`cli.py` 的 `deck-export`（整册载荷）、`core/tests/test_deck_book.py`、`editor/src/features/deck/useDeckBookExport.ts`、`DeckBookPreview.tsx` |
 | DC-093 | AI 文本清洗与版位补全接口 | AI 写进幻灯片的文字必须是可直接上版的内容：Markdown 记号（`**`、`#`、`-` 等）、代码围栏、HTML、Markdown 表格、链接语法与 `\\.` 转义一律去掉；模型自称「根据您提供的指令」「以下是示例框架」「我为您整理了」「版式建议」「如需调整请告知」这类说明性句子整句删除，整块都是这类句子时丢弃该块并记下原因；占位词（`XX`、`某某`、【…】）不删，但要在界面与导出时告警；要点按句截断预算内、去句尾标点。提示词、JSON 容错与清洗只在 docflow 一侧实现（`docflow deck-fill`），前端不再各写一份 | 已实现并命令行实测 · `core/src/documentcraft/deck_text.py`、`deck_fill.py`、`cli.py` 的 `deck-fill`、`core/tests/test_deck_text.py`（夹具 `fixtures/deck_text_cases.json`）、`core/tests/test_deck_fill.py`、`editor/src/features/deck/deckAi.ts` |
 | DC-094 | AI 版位分块落位与字号一致 | 一个版位不再等于一个文本框：AI 返回的内容按块（标题 / 要点 / 段落 / 表格 / 提示框）拆成多个元素，每块的字号、行距、矩形都在 `docflow deck-fill` 里算好并写进草稿（schemaVersion 3 的 `part` 与 `style{fontPt,bold,lineSpacing}`），画布按同一套字号渲染，导出只用 `_fit_text` 守门（低于 14 pt 才缩，容差 2%）。排版口径：单倍行距 = 字号 × 1.2，行距倍数 1.35，块间距为页高 2%，最宽字宽按 CJK 1 em / 拉丁 0.55 em 估算；放不下时不静默截断，标 `overflow` 并在界面提示。验收：单页三块导出后字号与草稿计划完全一致（2800/2000/2000），块矩形与计划差 ≤127 EMU（1/100 pt），要点 4 条为真项目符号（`a:buChar`）而非自动编号，页面无重叠、无裁切。 | Must · 已实现并实测，详见下方 2026-11-29 小节 |
+| DC-095 | 图片版位与旧稿入口修正 | 版位的期望内容增加「图片」：AI 只给一句图意与图注，图片文件由用户在本机挑选（`importImage` 复制进草稿同目录的 `assets/`，路径以相对路径记在草稿里）。导出时按图片像素比例等比摆放（`contain` 完整显示、`cover` 铺满裁切），底层是原生 `AddPicture`，图注以 12 pt 文本框排在图片下方；没选图时只写图注并在结果里告警。同时修正旧稿入口：整册没打开时，搜索结果预览页也常显「打开或新建整册」主按钮；画布裁切改按源矩形计算（换页面尺寸不再错位）；换模板时先取旧尺寸再按两轴比例换算已排好的元素；粘贴对象先解 `LockAspectRatio` 再按草稿宽高摆放。验收：一页含标题 + AI 图片（相对路径）+ 图注的草稿导出成功，`ppt/media/image1.png` 与 `p:pic` 一一对应，`a:off/a:ext` 按 contain 居中，图注 1200 字号；渲染成 PNG 目视无裁切、无错位。 | Must · 已实现并命令行实测，详见下方 2026-11-29 小节 |
 | DC-019 | 按页组汇报（Markdown 与历史 PPT 素材 → PPTX） | 搜索历史 PPTX，结果显示文件名、第 N 页、页标题及命中片段；按需预览当前页并点选素材，可将多份旧稿的图片、文字、表格或标明为图片的区域快照与新写的内容放入同一张单位模板页；也可整页沿用，或以旧页为底替换单个素材并沿用其位置；可调整页序，显示引用待确认与导出进度。引用保存来源文件、幻灯片 ID、形状 ID（适用时）和内容指纹，旧稿变动后复核，歧义交由用户确认。生成独立 PPTX，保护已有定稿；WPS 打开无需修复，新页文字与表格可编辑，备注进入演讲者备注区，旧页的背景、母版和复杂对象按所选复用方式验收 | Must · 单页导出已用真实单位模板在 WPS 实机验收；多页与整页复用开发中，详见下方 DC-019 交接记录 |
 
 ## Should
@@ -496,3 +497,11 @@ foreach ($step in 'save','reopen','style','full','skip','plain') {
   - 导出实测（一页「标题 + 4 条要点 + 一段说明 + 未填版位」，模板为 195 MB 旧稿）：`{"status":"ok","engine":"WPS 演示","pages":1,"elements":3,"warnings":[]}`；三个形状的坐标与草稿计划逐一对应（差 ≤127 EMU），字号 2800/2000/2000 与计划完全一致，要点 `a:buChar` 计数 4、无 `buAutoNum`，未填版位未导出；渲染成 PNG 后目视无重叠、无裁切、无 Markdown 记号。
   - `pnpm typecheck` 通过。
 - 未测试：界面里点「AI 补全本页」的回归（本轮只到命令行与导出实测）；多版位页面（两个以上版位各出多块）的真实模型表现；PowerPoint 引擎路径；画布与导出在同一页上的像素级对照。
+
+## 2026-11-29 图片版位与旧稿入口修正（DC-095，Must）
+
+- 目的：用户指出两点——①「AI 希望也能出图片」；②「从旧 PPT 素材原位 copy 的功能是不是没做」。后者实测是入口被藏起来：整册没打开时预览页只显示旧版单页草稿的按钮。
+- 图片版位：`deck_fill` 的版位期望增加 `image`，AI 只返回 `{"kind":"image","text":"图意","caption":"图注"}`，路径一律不收；`deck_layout` 给图片块预留「宽 × 0.62 + 一行图注」的高度；前端 `DeckAiKind`/`DeckAiContent.image` 落地，检查栏提供「选择图片／换一张图片／移除图片」与「完整显示／铺满」；导出 `_write_image` 按 `_image_box` 算 contain/cover 矩形后 `AddPicture`，图注单独一个 12 pt 文本框，缺图时只写图注并记 `warnings`，`_image_source` 拒绝越出草稿目录的路径。
+- 旧稿入口与几何：`DeckSourcePreview` 常显整册按钮（未打开整册时给「打开或新建整册」），旧版单页草稿降为次级；`SourceVisual` 的裁切比从「元素矩形」改为「源矩形」（原来在换页面尺寸时会把页图放大比例算错）；`chooseTemplate` 改为取旧尺寸后在同一次 `update` 里同时写模板与换算元素（原先先写模板会让 `resizePages` 看到 `from === to` 而直接返回）；`_place` 先 `LockAspectRatio = FALSE` 再按草稿宽高摆放。
+- 验收：`docflow deck-export` 导出一页「标题 + AI 图片 + 图注」的草稿返回 `{"status":"ok","pages":1,"elements":2,"warnings":[]}`；解包核对 `ppt/media/image1.png` 存在、`p:pic` 1 个、`a:off x=1524000 y=2013585`、`a:ext cx=9144000 cy=3173095`（contain 居中）、图注文本框 `y=5676900 cy=246888`、`sz=1200`；`deck-render` 出图目视正常。
+- 未测试：界面里「AI 补全本页」后再选图再导出的完整点击链路；`cover` 铺满的实际裁切效果；PowerPoint 引擎路径。

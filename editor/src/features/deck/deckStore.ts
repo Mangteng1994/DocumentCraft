@@ -1,3 +1,5 @@
+import { setDocumentDirectory } from "../../editor/assets";
+import { parentDirectory } from "../../paths";
 import { create } from "zustand";
 import {
   createDeck,
@@ -81,6 +83,9 @@ export const useDeckStore = create<DeckStore>()((set, get) => {
       set({ loading: true, error: "" });
       try {
         const file = await readDeckFile(path);
+        // 草稿里的图片按相对路径引用，先把文档目录指到草稿所在文件夹，
+        // 画布才能把路径还原成可显示的本地文件。
+        setDocumentDirectory(parentDirectory(file.path));
         set({
           file,
           loading: false,
@@ -99,6 +104,7 @@ export const useDeckStore = create<DeckStore>()((set, get) => {
       try {
         const deck = createDeck(title);
         const file = await createDeckFile(directory, deck);
+        setDocumentDirectory(parentDirectory(file.path));
         set({
           file,
           loading: false,

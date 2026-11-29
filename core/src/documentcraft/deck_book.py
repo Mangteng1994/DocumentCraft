@@ -224,6 +224,12 @@ def _place(shape: Any, frame: dict) -> None:
         return
     shape.Left = _points(frame["x"])
     shape.Top = _points(frame["y"])
+    # 图片和组合对象默认锁定宽高比，直接改宽高会只生效一半（另一边被换算回去），
+    # 草稿坐标就落不准；先解锁再按草稿的宽高写，几何才和画布一致。
+    try:
+        shape.LockAspectRatio = FALSE
+    except Exception:
+        pass
     if frame["cx"] > 0:
         shape.Width = _points(frame["cx"])
     if frame["cy"] > 0:
@@ -473,11 +479,15 @@ def _write_table(slide: Any, frame: dict, table: dict, point: float = 14.0) -> b
     return True
 
 
-def _write_ai(slide: Any, element: dict, warnings: list[str], page_number: int) -> None:
+def _write_ai(slide: Any, element: dict, warnings: list[str], page_number: int,
+              base_directory: Path | None = None) -> None:
     """写一个 AI 块：字号与行距用 docflow 按版位算好的值，缺省时退回内容类型默认值。"""
     frame = _frame_of(element)
     content = element.get("content") if isinstance(element.get("content"), dict) else {}
     style = element.get("style") if isinstance(element.get("style"), dict) else {}
+    if element.get("kind") == "image":
+        _write_image(slide, element, warnings, page_number, base_directory)
+        return
     text, bold, size, bullets = _ai_text(element)
     point = _style_point(style, size)
     table = content.get("table")
@@ -498,6 +508,102 @@ def _write_ai(slide: Any, element: dict, warnings: list[str], page_number: int) 
         _fit_text(shape)
         return
     _write_textbox(slide, frame, text, point, is_bold, spacing, bullets)
+
+
+def _image_source(image: dict, base_directory: Path | None) -> Path | None:
+    """把草稿里的相对路径还原成本机文件；越出草稿目录的路径一律不认。"""
+    raw = str(image.get("path") or "").strip()
+    if not raw or base_directory is None:
+        return None
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = base_directory / candidate
+    try:
+        resolved = candidate.resolve()
+        root = base_directory.resolve()
+    except OSError:
+        return None
+    if root not in resolved.parents:
+        return None
+    return resolved if resolved.is_file() else None
+
+
+def _image_box(frame: dict, image: dict, fit: str) -> tuple[float, float, float, float]:
+    """按图片像素比例算摆放矩形：contain 保完整、cover 铺满并居中裁切。"""
+    width = max(1.0, _points(frame["cx"]))
+    height = max(1.0, _points(frame["cy"]))
+    pixel_width = float(image.get("pixelWidth") or 0)
+    pixel_height = float(image.get("pixelHeight") or 0)
+    if pixel_width <= 0 or pixel_height <= 0:
+        return 0.0, 0.0, width, height
+    scale_x = width / pixel_width
+    scale_y = height / pixel_height
+    scale = max(scale_x, scale_y) if fit == "cover" else min(scale_x, scale_y)
+    draw_width = pixel_width * scale
+    draw_height = pixel_height * scale
+    left = (width - draw_width) / 2.0
+    top = (height - draw_height) / 2.0
+    return left, top, draw_width, draw_height
+
+
+def _write_image(
+    slide: Any,
+    element: dict,
+    warnings: list[str],
+    page_number: int,
+    base_directory: Path | None,
+) -> None:
+    """写一个图片块：有图就按比例放进版位，没图只写图注并提示。"""
+    frame = _frame_of(element)
+    if not frame:
+        warnings.append(f"第 {page_number} 页有一个图片块没有位置，已跳过。")
+        return
+    content = element.get("content") if isinstance(element.get("content"), dict) else {}
+    image = content.get("image") if isinstance(content.get("image"), dict) else {}
+    caption = str(image.get("caption") or image.get("intent") or "").strip()
+    source = _image_source(image, base_directory)
+    caption_point = 12.0
+    caption_height = caption_point * 1.62 if caption else 0.0
+    picture_frame = dict(frame)
+    if caption and frame["cy"] > 0:
+        reserve = int(caption_height * EMU_PER_POINT)
+        picture_frame["cy"] = max(1, frame["cy"] - reserve)
+    if source is None:
+        warnings.append(f"第 {page_number} 页的图片还没选，已只写图注。")
+        if caption:
+            caption_frame = {
+                "x": frame["x"],
+                "y": frame["y"] + max(0, frame["cy"] - int(caption_height * EMU_PER_POINT)),
+                "cx": frame["cx"],
+                "cy": int(caption_height * EMU_PER_POINT) or frame["cy"],
+            }
+            _write_textbox(slide, caption_frame, caption, caption_point)
+        return
+    fit = "cover" if str(image.get("fit") or "") == "cover" else "contain"
+    left, top, draw_width, draw_height = _image_box(picture_frame, image, fit)
+    try:
+        picture = slide.Shapes.AddPicture(
+            str(source), FALSE, TRUE,
+            _points(picture_frame["x"]) + left,
+            _points(picture_frame["y"]) + top,
+            draw_width,
+            draw_height,
+        )
+    except Exception:
+        warnings.append(f"第 {page_number} 页的图片没能插入，已只写图注。")
+        if caption:
+            _write_textbox(slide, frame, caption, caption_point)
+        return
+    if caption:
+        caption_frame = {
+            "x": frame["x"],
+            "y": picture_frame["y"] + picture_frame["cy"],
+            "cx": frame["cx"],
+            "cy": int(caption_height * EMU_PER_POINT) or 0,
+        }
+        _write_textbox(slide, caption_frame, caption, caption_point)
+    with suppress(Exception):
+        picture.LockAspectRatio = TRUE
 
 
 def _write_text_element(slide: Any, element: dict, warnings: list[str], page_number: int) -> None:
@@ -577,7 +683,7 @@ def _open_document(app: Any, template: Path | None, directory: Path, size: tuple
 
 def _build_book(
     app: Any, template: Path | None, directory: Path, pages: list[BookPage], size: tuple[int, int],
-    emit: Callable[[dict], None], warnings: list[str],
+    emit: Callable[[dict], None], warnings: list[str], base_directory: Path | None = None,
 ) -> Path:
     """在一份文稿里逐页搭建整册，返回暂存的 PPTX。"""
     import pythoncom
@@ -598,7 +704,7 @@ def _build_book(
                 elif origin == "text":
                     _write_text_element(slide, element, warnings, page.index + 1)
                 elif origin == "ai":
-                    _write_ai(slide, element, warnings, page.index + 1)
+                    _write_ai(slide, element, warnings, page.index + 1, base_directory)
             _set_notes(slide, page.speaker_notes)
         staged = directory / "book.pptx"
         document.SaveAs(str(staged), PPTX_FILE_FORMAT)
@@ -625,6 +731,12 @@ def _page_is_visible(page: BookPage) -> bool:
             if str(element.get("markdown") or "").strip():
                 return True
         elif origin == "ai":
+            if element.get("kind") == "image":
+                content = element.get("content") if isinstance(element.get("content"), dict) else {}
+                image = content.get("image") if isinstance(content.get("image"), dict) else {}
+                if str(image.get("path") or "").strip() or str(image.get("caption") or "").strip():
+                    return True
+                continue
             text, _bold, _size, _bullets = _ai_text(element)
             if text.strip():
                 return True
@@ -660,7 +772,11 @@ def _check_book(staged: Path, pages: list[BookPage]) -> None:
 
 
 def export_deck_book(
-    template: Path | None, output: Path, deck: dict, emit: Callable[[dict], None]
+    template: Path | None,
+    output: Path,
+    deck: dict,
+    emit: Callable[[dict], None],
+    base_directory: Path | None = None,
 ) -> dict:
     """把整册草稿导出成多页 PPTX，拒绝覆盖任何已有路径。"""
     output = output.absolute()
@@ -694,7 +810,7 @@ def export_deck_book(
                 app = DispatchEx(program)
                 owned = is_owned_office_app(app, pythoncom.com_error)
                 with TemporaryDirectory(prefix=".documentcraft-book-", dir=output.parent) as folder:
-                    staged = _build_book(app, template, Path(folder), pages, size, emit, warnings)
+                    staged = _build_book(app, template, Path(folder), pages, size, emit, warnings, base_directory)
                     emit({"status": "progress", "stage": "verify", "done": total, "total": total})
                     _check_book(staged, pages)
                     try:

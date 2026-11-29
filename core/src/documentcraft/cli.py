@@ -27,6 +27,15 @@ EDITOR_COMMANDS = {
 }
 
 
+def _deck_directory(payload: dict) -> Path | None:
+    """取草稿文件所在目录，用它把草稿里的相对图片路径还原成本机文件。"""
+    raw = payload.get("deckPath")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    folder = Path(raw).parent
+    return folder if folder.is_dir() else None
+
+
 def _read_payload() -> dict:
     """读取编辑器经标准输入传来的 JSON 对象。"""
     raw = sys.stdin.buffer.read().decode("utf-8-sig")
@@ -132,7 +141,7 @@ def _run_editor_command(args: argparse.Namespace) -> dict:
                 recorded = declared.get("path") if isinstance(declared, dict) else None
                 if isinstance(recorded, str) and Path(recorded).is_file():
                     template = Path(recorded)
-            return export_deck_book(template, args.output, deck, _print_json)
+            return export_deck_book(template, args.output, deck, _print_json, _deck_directory(payload))
         if args.template is None:
             raise ConversionError("单页草稿导出需要单位 PPTX 模板。")
         from .deck_export import export_deck

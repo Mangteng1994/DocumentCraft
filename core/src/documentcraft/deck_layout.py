@@ -33,6 +33,9 @@ BODY_POINTS = (20.0, 18.0, 16.0, 14.0)
 LINE_HEIGHT = 1.35
 """行距倍数，写进元素的 style.lineSpacing，导出时设为段落行距。"""
 
+IMAGE_RATIO = 0.62
+"""图片块预留高度占版位宽度的比例（近似 16:10 的图加一行图注）。"""
+
 LINE_BOX = 1.2
 """单倍行距的字面高度倍数。
 
@@ -165,6 +168,9 @@ def _block_lines(block: dict) -> list[str]:
 
 def block_height(block: dict, cx: float, point: float) -> float:
     """算一个块在给定宽度与字号下的高度（EMU）。"""
+    if str(block.get("kind") or "") == "image":
+        # 图片块按4:3 的版位预留:图注再占一行。
+        return cx * IMAGE_RATIO + point * EMU_PER_POINT * LINE_HEIGHT * LINE_BOX
     lines = _block_lines(block)
     if not lines:
         return 0.0

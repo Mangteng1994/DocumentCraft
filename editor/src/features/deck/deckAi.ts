@@ -13,6 +13,7 @@ import {
   type DeckSlotElement,
   type SlideSize,
 } from "./deckModel";
+import { createAiImage } from "./deckModel";
 
 /**
  * 请求体与返回体都是 docflow `deck-fill` 的契约。
@@ -30,6 +31,8 @@ interface DeckAiBlock {
   text?: unknown;
   items?: unknown;
   table?: unknown;
+  /** 图片块的图注；图意放在 `text` 里。 */
+  caption?: unknown;
   /** docflow 按版位算好的块矩形与字号，一个版位会返回多块。 */
   frame?: unknown;
   style?: unknown;
@@ -62,6 +65,14 @@ export function pendingSlots(page: DeckPage): DeckSlotElement[] {
 
 /** 把 docflow 返回的一个块转成页面使用的 AI 内容。 */
 function contentFromBlock(kind: DeckAiKind, block: DeckAiBlock): DeckAiContent {
+  if (kind === "image") {
+    const intent = typeof block.text === "string" ? block.text.trim() : "";
+    const caption = typeof block.caption === "string" ? block.caption.trim() : "";
+    if (!intent && !caption) {
+      return {};
+    }
+    return { image: createAiImage(intent, caption) };
+  }
   const items = Array.isArray(block.items) ? block.items.map((item) => String(item)).filter((item) => item.trim()) : [];
   const text = typeof block.text === "string" ? block.text.trim() : "";
   if (kind === "table") {
@@ -94,7 +105,14 @@ function contentFromBlock(kind: DeckAiKind, block: DeckAiBlock): DeckAiContent {
 }
 
 function hasContent(content: DeckAiContent): boolean {
-  return Boolean(content.title || content.callout || content.bullets?.length || content.paragraphs?.length || content.table);
+  return Boolean(
+    content.title ||
+      content.callout ||
+      content.bullets?.length ||
+      content.paragraphs?.length ||
+      content.table ||
+      content.image,
+  );
 }
 
 /** 读 docflow 算好的块矩形，缺字段时退回版位矩形。 */

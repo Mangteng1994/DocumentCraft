@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { resolveImageSource } from "../../editor/assets";
 import { deckCanvas } from "../../styles/tokens";
 import {
   EMU_PER_CSS_PX,
@@ -12,6 +13,7 @@ import {
   type DeckAiElement,
   type DeckDocument,
   type DeckElement,
+  type DeckAiImage,
   type DeckFrame,
   type DeckPage,
   type DeckSourceElement,
@@ -80,15 +82,18 @@ function SourceVisual({ element }: { element: DeckSourceElement }) {
       </div>
     );
   }
-  const { slideCx, slideCy, x, y } = element.sourceFrame;
-  // 页图整页铺开后按源矩形裁切：外层按目标矩形裁剪，内层页图按比例放大并平移。
+  const { slideCx, slideCy, x, y, cx, cy } = element.sourceFrame;
+  // 页图整页铺开后按源矩形裁掉其余部分：缩放与平移都相对「源矩形」算，
+  // 不是相对元素矩形——用元素矩形会让不同页面尺寸下的裁切比例整体错位。
   const imageStyle: CSSProperties = {
     position: "absolute",
-    width: `${(slideCx / frame.cx) * 100}%`,
-    height: `${(slideCy / frame.cy) * 100}%`,
-    left: `${(-x / frame.cx) * 100}%`,
-    top: `${(-y / frame.cy) * 100}%`,
+    width: `${(slideCx / cx) * 100}%`,
+    height: `${(slideCy / cy) * 100}%`,
+    left: `${(-x / cx) * 100}%`,
+    top: `${(-y / cy) * 100}%`,
     maxWidth: "none",
+    // 元素本身按 rot 旋转，页图已包含源页里的旋转外观，这里不再叠加一次。
+    transform: "none",
   };
   return (
     <img
@@ -116,6 +121,28 @@ const POINT_TO_CSS_PX = 96 / 72;
 /** 单倍行距的字面高度倍数：演示软件里 1 倍行距 = 字号 × 1.2，画布要同口径。 */
 const LINE_BOX = 1.2;
 
+/** 图片版位：有图就画图，没图给出「待选图片」的占位与图意。 */
+function AiImageVisual({ image }: { image: DeckAiImage | undefined }) {
+  const src = image?.path ? resolveImageSource(image.path) : "";
+  if (src) {
+    return (
+      <img
+        className="dc-deck-el-image"
+        src={src}
+        alt={image?.caption || image?.intent || "图片"}
+        style={{ objectFit: image?.fit === "cover" ? "cover" : "contain" }}
+        draggable={false}
+      />
+    );
+  }
+  return (
+    <div className="dc-deck-el-note">
+      <span>{image?.intent || "图片版位"}</span>
+      <span className="dc-deck-el-name">还没选图片，导出时只写图注</span>
+    </div>
+  );
+}
+
 function AiVisual({ element }: { element: DeckAiElement }) {
   const { content } = element;
   // 字号由 docflow 按版位算好，画布与导出共用同一份；这里只做点转 px 的换算，
@@ -125,6 +152,9 @@ function AiVisual({ element }: { element: DeckAiElement }) {
     lineHeight: element.style.lineSpacing * LINE_BOX,
     fontWeight: element.style.bold ? 600 : 400,
   };
+  if (element.kind === "image") {
+    return <AiImageVisual image={content.image} />;
+  }
   if (element.kind === "title" && content.title) {
     return <div className="dc-deck-text-title" style={style}>{content.title}</div>;
   }

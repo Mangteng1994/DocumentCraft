@@ -4,6 +4,7 @@ import { docflowStream, errorText, revealEntry } from "../../backend";
 import { joinPath, safeFileName } from "../../paths";
 import type { DeckDocument } from "./deckModel";
 import { queueDeckOfficeJob } from "./deckSource";
+import { useDeckStore } from "./deckStore";
 
 type BookStage = "queued" | "resolve" | "page" | "verify";
 
@@ -73,13 +74,15 @@ export function useDeckBookExport(workspace: string | null) {
       if (!output) {
         return;
       }
+      // 草稿路径一并传给 docflow：图片版位的相对路径要按草稿所在目录还原。
+      const deckPath = useDeckStore.getState().file?.path ?? "";
       setProgress({ status: "progress", stage: "queued", done: 0, total: deck.pages.length });
       const report = await queueDeckOfficeJob(() => {
         const job = docflowStream(["deck-export", "--output", output], (value) => {
           if (statusIs(value, "progress")) {
             setProgress(value as BookProgress);
           }
-        }, { input: { deck } });
+        }, { input: { deck, deckPath } });
         return job.done;
       });
       if (!statusIs(report, "ok")) {

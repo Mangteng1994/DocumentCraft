@@ -8,6 +8,7 @@ from unittest import mock
 
 from documentcraft.ai import AISettings
 from documentcraft.deck_fill import (
+    _block,
     _raw_blocks,
     _slots,
     fill_page_slots,
@@ -49,8 +50,12 @@ class SlotsTest(unittest.TestCase):
         self.assertEqual(slots[0]["position"], "横向宽版位")
 
     def test_drops_unknown_expect(self):
-        slots = _slots(request([{"id": "s", "expect": ["image", "table"]}]))
+        slots = _slots(request([{"id": "s", "expect": ["video", "table"]}]))
         self.assertEqual(slots[0]["expect"], ["table"])
+
+    def test_accepts_image_expect(self):
+        slots = _slots(request([{"id": "s", "expect": ["image"]}]))
+        self.assertEqual(slots[0]["expect"], ["image"])
 
     def test_expect_falls_back_to_bullets(self):
         slots = _slots(request([{"id": "s", "expect": []}]))
@@ -81,6 +86,21 @@ class RawBlocksTest(unittest.TestCase):
         slots = _slots(request())
         answer = {"slots": [{"id": "other", "blocks": [{"kind": "title", "text": "别的"}]}]}
         self.assertEqual(_raw_blocks(answer, slots), {})
+
+
+class ImageBlockTest(unittest.TestCase):
+    def test_keeps_intent_and_caption(self):
+        block = _block({"kind": "image", "text": "全周期平台架构图", "caption": "**图 1** 总体架构"})
+        self.assertEqual(block["kind"], "image")
+        self.assertEqual(block["text"], "全周期平台架构图")
+        self.assertEqual(block["caption"], "图 1 总体架构")
+
+    def test_drops_path_from_model(self):
+        block = _block({"kind": "image", "text": "架构图", "path": "../secret.png"})
+        self.assertNotIn("path", block)
+
+    def test_empty_image_block_is_dropped(self):
+        self.assertIsNone(_block({"kind": "image"}))
 
 
 class FillPageSlotsTest(unittest.TestCase):

@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import type { SearchSlide } from "../../backend";
 import { StatusLine } from "../../components/Dialog";
 import { iconSize } from "../../styles/tokens";
+import { useAppStore } from "../../store";
 import { DeckSlideView } from "./DeckSlideView";
 import { useDeckSourcePicker } from "./useDeckSourcePicker";
 
@@ -27,7 +28,7 @@ export function DeckSourcePreview({ path, fileName, slide, workspace, onClose, o
       <header className="dc-preview-header">
         <h2 className="dc-preview-title" title={fileName}>{fileName}</h2>
         <div className="dc-preview-actions">
-          <button type="button" className="dc-button" onClick={onOpenDraft}>当前新页（{picker.newPageAssetCount}）</button>
+          <button type="button" className="dc-button" onClick={onOpenDraft} title="旧版单页草稿：一次只做一页，导出单页 PPTX">旧版单页草稿（{picker.newPageAssetCount}）</button>
           <button type="button" className="dc-icon-button" aria-label="关闭旧页预览" onClick={onClose}>
             <X size={iconSize.md} />
           </button>
@@ -80,7 +81,7 @@ export function DeckSourcePreview({ path, fileName, slide, workspace, onClose, o
                 </button>
               )}
             </div>
-            {picker.deckOpen && (
+            {picker.deckOpen ? (
               <div className="dc-row-actions is-start">
                 <button
                   type="button"
@@ -109,6 +110,18 @@ export function DeckSourcePreview({ path, fileName, slide, workspace, onClose, o
                     文字写入{picker.deckPageLabel}
                   </button>
                 )}
+              </div>
+            ) : (
+              <div className="dc-row-actions is-start">
+                <button
+                  type="button"
+                  className="dc-button is-primary"
+                  title="整册没打开时，先打开或新建一册汇报，再把旧稿对象原位放进去"
+                  onClick={() => useAppStore.getState().setOverlay({ kind: "deck" })}
+                >
+                  打开或新建整册
+                </button>
+                <span className="dc-deck-hint">整册打开后可原位加入、文字写入或拖到画布上排版。</span>
               </div>
             )}
             {notice && <div role="status"><StatusLine text={notice} /></div>}

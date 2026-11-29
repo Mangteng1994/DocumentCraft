@@ -103,8 +103,20 @@ export interface DeckAiStyle {
   lineSpacing: number;
 }
 
-export type DeckAiKind = "title" | "bullets" | "paragraph" | "table" | "callout";
+export type DeckAiKind = "title" | "bullets" | "paragraph" | "table" | "callout" | "image";
 export type DeckSlotExpect = DeckAiKind;
+
+export interface DeckAiImage {
+  /** 一句话说清这张图要表达什么；AI 只给意图，图片文件由用户在本机挑。 */
+  intent: string;
+  /** 图注，排在图片下方。 */
+  caption: string;
+  /** 相对草稿文件的图片路径；为空表示还没选图。 */
+  path: string;
+  pixelWidth: number;
+  pixelHeight: number;
+  fit: "contain" | "cover";
+}
 
 export interface DeckAiContent {
   title?: string;
@@ -112,6 +124,12 @@ export interface DeckAiContent {
   paragraphs?: string[];
   table?: { header: string[]; rows: string[][] };
   callout?: string;
+  image?: DeckAiImage;
+}
+
+/** 图片元素的默认内容：只带图意与图注，路径待用户选定。 */
+export function createAiImage(intent: string, caption: string): DeckAiImage {
+  return { intent, caption, path: "", pixelWidth: 0, pixelHeight: 0, fit: "contain" };
 }
 
 export type DeckElement = DeckSourceElement | DeckTextElement | DeckSlotElement | DeckAiElement;

@@ -19,6 +19,10 @@ import {
   elementLabel,
   pageCssSize,
   pageSize,
+  createAiImage,
+  refitFrame,
+  type DeckAiElement,
+  type DeckAiImage,
   type DeckAiKind,
   type DeckDocument,
   type DeckElement,
@@ -30,6 +34,8 @@ import {
   type SlideSize,
 } from "./deckModel";
 import { DeckPageCanvas } from "./DeckPageCanvas";
+import { importImage } from "../../backend";
+import { resolveImageSource } from "../../editor/assets";
 import { scanDeck } from "./deckScan";
 import { DECK_ASSET_LABELS } from "./deckSource";
 import { findPage, useDeckStore } from "./deckStore";
@@ -48,6 +54,7 @@ const SLOT_KINDS: Array<{ value: DeckAiKind; label: string }> = [
   { value: "paragraph", label: "段落" },
   { value: "table", label: "表格" },
   { value: "callout", label: "提示框" },
+  { value: "image", label: "图片" },
 ];
 
 type PlaceBand = { top: number; height: number; width: number };
@@ -182,10 +189,27 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
     try {
       const scan = await scanDeck(picked);
       const slideSize: SlideSize = { cx: scan.width, cy: scan.height };
+      // 换成同尺寸模板只换母版，不动已排好的元素；换到别的尺寸时按两轴比例
+      // 一起换算。注意必须在同一次 update 里先算 from＝旧尺寸再改 template，
+      // 否则先写 template 会让 resizePages 看到的「旧尺寸」已经是新尺寸而跳过。
+      const current = useDeckStore.getState().file?.deck;
+      if (!current) {
+        return;
+      }
+      const before = pageSize(current);
       useDeckStore.getState().update((value) => {
         value.template = { path: picked, external: false, revision: scan.revision, slideSize };
+        if (before.cx === slideSize.cx && before.cy === slideSize.cy) {
+          return;
+        }
+        for (const page of value.pages) {
+          for (const element of page.elements) {
+            if (element.frame) {
+              element.frame = refitFrame(element.frame, before, slideSize);
+            }
+          }
+        }
       });
-      useDeckStore.getState().resizePages(slideSize);
       setNotice(`已选择模板 ${fileName(picked)}，页面尺寸 ${slideSize.cx} × ${slideSize.cy} EMU。`);
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
@@ -678,9 +702,129 @@ function ElementInspector({ element, onChange, onRemove }: ElementInspectorProps
       {element.origin === "slot" && (
         <SlotInspector element={element} onChange={onChange} />
       )}
+      {element.origin === "ai" && (
+        <AiInspector element={element} onChange={onChange} />
+      )}
       <button type="button" className="dc-button is-danger" onClick={onRemove}>
         <Trash2 size={iconSize.sm} /> 移除这一项
       </button>
+    </div>
+  );
+}
+
+/** 量一下导入图片的像素尺寸，导出时按它算等比摆放。 */
+function measureImage(source: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    const probe = new Image();
+    probe.onload = () => resolve({ width: probe.naturalWidth, height: probe.naturalHeight });
+    probe.onerror = () => resolve({ width: 0, height: 0 });
+    probe.src = resolveImageSource(source);
+  });
+}
+
+interface AiInspectorProps {
+  element: DeckAiElement;
+  onChange: (patch: Partial<DeckElement>) => void;
+}
+
+/**
+ * AI 结果的检查栏。图片块在这里选图与写图注——AI 只负责说清「要什么图」，
+ * 图片文件必须是本机真实文件，导出时才能作为原生图片插进 PPTX。
+ */
+function AiInspector({ element, onChange }: AiInspectorProps) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const image = element.content.image;
+  const setImage = (patch: Partial<DeckAiImage>) => {
+    const next: DeckAiImage = { ...(image ?? createAiImage("", "")), ...patch };
+    onChange({ content: { ...element.content, image: next } } as Partial<DeckElement>);
+  };
+  const choosePicture = async () => {
+    const deckPath = useDeckStore.getState().file?.path;
+    if (!deckPath) {
+      return;
+    }
+    const picked = await openDialog({
+      multiple: false,
+      directory: false,
+      filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"] }],
+    });
+    if (typeof picked !== "string") {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const relative = await importImage(deckPath, picked);
+      const size = await measureImage(relative);
+      setImage({ path: relative, pixelWidth: size.width, pixelHeight: size.height });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (element.kind !== "image" || !image) {
+    return (
+      <div className="dc-deck-inspector-block">
+        <h4 className="dc-deck-inspector-title">AI 内容（{element.kind}）</h4>
+        <p className="dc-deck-inspector-note">文字内容按 docflow 算好的字号与位置导出，可直接在画布上拖动。</p>
+      </div>
+    );
+  }
+  return (
+    <div className="dc-deck-inspector-block">
+      <h4 className="dc-deck-inspector-title">图片版位</h4>
+      <label className="dc-deck-field">
+        <span>图意（AI 给的）</span>
+        <textarea
+          className="dc-input dc-textarea is-short"
+          value={image.intent}
+          onChange={(event) => setImage({ intent: event.target.value })}
+        />
+      </label>
+      <label className="dc-deck-field">
+        <span>图注</span>
+        <input
+          className="dc-input"
+          value={image.caption}
+          onChange={(event) => setImage({ caption: event.target.value })}
+        />
+      </label>
+      <label className="dc-deck-field">
+        <span>摆放方式</span>
+        <select
+          className="dc-input"
+          value={image.fit}
+          onChange={(event) => setImage({ fit: event.target.value === "cover" ? "cover" : "contain" })}
+        >
+          <option value="contain">完整显示（可能留白）</option>
+          <option value="cover">铺满（裁掉多余部分）</option>
+        </select>
+      </label>
+      <div className="dc-row-actions is-start">
+        <button type="button" className="dc-button is-primary" onClick={() => void choosePicture()} disabled={busy}>
+          {busy ? "正在导入…" : image.path ? "换一张图片" : "选择图片"}
+        </button>
+        {image.path && (
+          <button
+            type="button"
+            className="dc-button"
+            onClick={() => setImage({ path: "", pixelWidth: 0, pixelHeight: 0 })}
+          >
+            移除图片
+          </button>
+        )}
+      </div>
+      {image.path ? (
+        <p className="dc-deck-inspector-note">
+          {image.path}
+          {image.pixelWidth > 0 && ` · ${image.pixelWidth} × ${image.pixelHeight} px`}
+        </p>
+      ) : (
+        <p className="dc-deck-inspector-note">还没选图片，导出时只写图注。</p>
+      )}
+      {error && <StatusLine text={error} tone="error" />}
     </div>
   );
 }

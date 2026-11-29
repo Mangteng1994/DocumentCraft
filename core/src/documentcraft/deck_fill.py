@@ -24,10 +24,15 @@ DEFAULT_SLIDE = {"cx": 12192000, "cy": 6858000}
 # 可用的块类型；图片在后续阶段接入，这里先不接受。
 TEXT_KINDS = ("title", "bullets", "paragraph", "callout", "table")
 
+SLOT_KINDS = TEXT_KINDS + ("image",)
+"""版位可以要求的块类型；`image` 由 AI 给出图意、图注，图片本身由用户在界面里选。"""
+
 SYSTEM_PROMPT = """你在为一份演示文稿补全指定版位的内容。只输出一个 JSON 对象，不要写解释、不要用 Markdown。
 
 输出格式：
-{"slots": [{"id": "版位 id", "blocks": [{"kind": "title", "text": "标题"}, {"kind": "bullets", "items": ["要点一", "要点二"]}]}]}
+{"slots": [{"id": "版位 id", "blocks": [{"kind": "title", "text": "标题"}, {"kind": "bullets", "items": ["要点一", "要点二"]}, {"kind": "image", "text": "一句话说清这张图要表达什么", "caption": "图注"}]}]}
+
+版位里 `expect` 含 image 时，用 kind=image 给出一句图意（text）与一句图注（caption），不要给图片路径或链接。
 
 块类型只有五种：
 - title：一句话标题，不超过 capacity.titleChars 个字；
@@ -126,7 +131,7 @@ def _slots(request: dict) -> list[dict]:
             continue
         seen.add(slot_id)
         expect = item.get("expect")
-        kinds = [str(kind) for kind in expect if str(kind) in TEXT_KINDS] if isinstance(expect, list) else []
+        kinds = [str(kind) for kind in expect if str(kind) in SLOT_KINDS] if isinstance(expect, list) else []
         frame = _frame(item.get("frame"))
         slots.append(
             {
@@ -274,6 +279,13 @@ def _table(value: Any) -> dict | None:
 def _block(raw: dict) -> dict | None:
     """把一个原始块整理成界面与导出都能直接用的形状；空块返回 None。"""
     kind = _text(raw.get("kind"), 20) or "paragraph"
+    if kind == "image":
+        # 图意与图注由 AI 给，图片文件由用户在界面里挑；模型编出来的路径一律不收。
+        intent = tidy(strip_markup(str(raw.get("text") or raw.get("intent") or "")))
+        caption = tidy(strip_markup(str(raw.get("caption") or "")))
+        if not intent and not caption:
+            return None
+        return {"kind": "image", "text": intent, "caption": caption}
     if kind == "table":
         table = _table(raw.get("table") if isinstance(raw.get("table"), dict) else raw)
         return {"kind": "table", "table": table} if table else None
