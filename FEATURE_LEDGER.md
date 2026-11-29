@@ -87,6 +87,7 @@
 | DC-090 | 整册草稿与组汇报工作台 | 一册汇报存成工作区里的单个 `.dcdeck` 文本文件（UTF-8 JSON，`schemaVersion: 2`），记录整册标题、页序、每页标题/说明/演讲者备注与元素；元素分四类来源：旧稿素材（记录来源文件、页 ID、对象 ID、指纹与在源页中的位置）、新写文字、待补版位（版位说明 + 期望内容）、AI 结果。工作台提供页列表（新增、复制、删除、上下移动）、画布编辑（拖动、拖动缩放、吸附参考线、方向键微调）、本页与元素检查栏、撤销重做与保存；旧版 localStorage 单页草稿可一次性导入为整册并保留原数据；`.dcdeck` 在文件树与打开动作里直接进工作台，不占 Markdown 页签 | 已实现并界面实测（新建整册、加标题/正文/版位、保存、撤销栏、整册预览） · `editor/src/features/deck/deckModel.ts`、`deckFile.ts`、`deckStore.ts`、`DeckWorkbench.tsx`、`DeckPageCanvas.tsx`、`DeckDraftDialog.tsx`（保留为旧版回滚入口）、`editor/src/App.tsx`、`documentActions.ts`、`styles/tokens.css`、`deck.css` |
 | DC-091 | 旧稿内容三种使用方式 | 从搜索结果预览页取用旧稿对象时：①原位加入——按对象在源页中的相对位置等比居中落到目标页，之后可在画布上继续微调；②画布式排版——画布上直接拖到指定位置并缩放吸附，坐标以 EMU 落在草稿里，导出时按该坐标写入；③版位 + 说明交 AI——先在画布上留出版位并写一句「这里要写什么」与期望内容，再由「设置 → AI 连接」里配置的 AI 补全，结果按版位坐标写成可编辑对象。三种方式可在一册内混用；外发前弹确认框说明会发送哪些页面信息 | 已实现（①②界面与导出均已实测；③逻辑与界面已接，未用真实 AI 账号跑通） · `editor/src/features/deck/useDeckSourcePicker.ts`、`DeckSourcePreview.tsx`、`deckModel.ts` 的 `sourceElementFromAsset`/`inplaceFrame`、`DeckPageCanvas.tsx`、`deckAi.ts`、`DeckWorkbench.tsx` |
 | DC-092 | 整册 PPTX 导出与整册 HTML 预览 | 整册草稿按每页元素坐标导出成一份多页 PPTX：旧稿素材经迷你稿从源稿复制原生对象，新写文字与 AI 内容写成可编辑文本框/真表格，待补而未补的版位不导出，演讲者备注写入备注页；只用模板副本的母版与主题，源文件不被修改，拒绝覆盖已有文件，导出后核对页数与每页对象。同时提供应用内整册预览：按页序渲染全部页面，旧稿页用源页图裁切显示，新写与 AI 页直接渲染 DOM | 已实现并界面实测（GUI 导出 5 页成功、WPS 引擎；应用内整册预览已目视核对） · `core/src/documentcraft/deck_book.py`、`cli.py` 的 `deck-export`（整册载荷）、`core/tests/test_deck_book.py`、`editor/src/features/deck/useDeckBookExport.ts`、`DeckBookPreview.tsx` |
+| DC-093 | AI 文本清洗与版位补全接口 | AI 写进幻灯片的文字必须是可直接上版的内容：Markdown 记号（`**`、`#`、`-` 等）、代码围栏、HTML、Markdown 表格、链接语法与 `\\.` 转义一律去掉；模型自称「根据您提供的指令」「以下是示例框架」「我为您整理了」「版式建议」「如需调整请告知」这类说明性句子整句删除，整块都是这类句子时丢弃该块并记下原因；占位词（`XX`、`某某`、【…】）不删，但要在界面与导出时告警；要点按句截断预算内、去句尾标点。提示词、JSON 容错与清洗只在 docflow 一侧实现（`docflow deck-fill`），前端不再各写一份 | 已实现并命令行实测 · `core/src/documentcraft/deck_text.py`、`deck_fill.py`、`cli.py` 的 `deck-fill`、`core/tests/test_deck_text.py`（夹具 `fixtures/deck_text_cases.json`）、`core/tests/test_deck_fill.py`、`editor/src/features/deck/deckAi.ts` |
 | DC-019 | 按页组汇报（Markdown 与历史 PPT 素材 → PPTX） | 搜索历史 PPTX，结果显示文件名、第 N 页、页标题及命中片段；按需预览当前页并点选素材，可将多份旧稿的图片、文字、表格或标明为图片的区域快照与新写的内容放入同一张单位模板页；也可整页沿用，或以旧页为底替换单个素材并沿用其位置；可调整页序，显示引用待确认与导出进度。引用保存来源文件、幻灯片 ID、形状 ID（适用时）和内容指纹，旧稿变动后复核，歧义交由用户确认。生成独立 PPTX，保护已有定稿；WPS 打开无需修复，新页文字与表格可编辑，备注进入演讲者备注区，旧页的背景、母版和复杂对象按所选复用方式验收 | Must · 单页导出已用真实单位模板在 WPS 实机验收；多页与整页复用开发中，详见下方 DC-019 交接记录 |
 
 ## Should
@@ -461,3 +462,17 @@ foreach ($step in 'save','reopen','style','full','skip','plain') {
   - 界面：真实窗口里「设置 → AI 连接」显示「已加密保存在本机设置里，下次启动自动沿用；留空保持原值，填入新值则替换。」与「删除已保存的 Key」；工作台点「AI 补全本页」经确认对话框后写入 3 条 AI 要点，页头统计变为「旧稿 0 · 新写 2 · 待补 0 · AI 1」。
   - `pnpm typecheck`、`pnpm build` 通过。
 - 未测试：ChatGPT 套餐登录与模型列表；PowerPoint 引擎路径；整册导出为独立 HTML 文件。
+
+## 2026-11-29 AI 文本清洗与版位补全接口（DC-093，Must）
+
+- 目的：用户拿到导出稿后指出 AI 写出的页面「不能交付」——带 `**`、`*创新点说明：**` 这类 Markdown 记号，还夹着「根据您提供的JSON指令…以下是示例框架」「我为您整理了…」「版式建议…」「如需调整…欢迎告知」这类说明性句子。PPT 不渲染 Markdown，这些内容一律不能进页面。
+- 核心实现：
+  - 新增 `core/src/documentcraft/deck_text.py`：规则 R1–R19 的唯一实现。`normalize`（统一换行、去零宽字符与多余空白）、`strip_markup`（代码围栏连同内容删除、行内代码、HTML、图片链接、链接留文字、成对强调、孤立星号但保住 `2*3`、`\\.` 反转义、标题与引用记号、列表与编号记号、表格行与分隔行删除、断行合并）、`meta_sentences`（按句判定并删除元话术：指向请求本身、引出示例、缺信息声明、自我指涉、「我为您整理」、排版议论、结尾客套、通用场景）、`placeholders`（占位词只告警不删）、`truncate`（按句截断到预算内）、`tidy`、`split_paragraphs`、`clean_block`（块级清洗并给出 `reason`）。
+  - 新增 `core/src/documentcraft/deck_fill.py` + `docflow deck-fill`：提示词与解析都在 Python。按版位矩形估算容量（`slot_capacity`）作为提示；返回块逐块清洗，空块丢弃并写明原因；模型不守 JSON 时两级兜底——先从重试文本里截出 JSON（兼容代码围栏与前后说明），再把模型自创字段名里的字符串数组（如 `bulletList`）收为唯一版位的内容，最后才退回纯文本按行整理。
+  - 前端 `deckAi.ts` 改为调用 `deck-fill`：删掉本地提示词、JSON 容错与截断逻辑（原来 `parseItems`/`collectItems`/`mapItems` 等一整段），只保留「收集版位 → 落成元素」与确认外发。`useDeckSourcePicker` 的「文字写入」不再经 `toMarkdownText` 转义（否则 `3.5` 会变成 `3\.5` 进 PPTX）。
+  - 导出侧 `deck_book.py` 复用同一套规则：`clean_slide_text` 改为 `strip_markup(..., list_item=True)`，新增 `_note_suspicious`，把仍留在页面上的说明性句子与占位词写成 `warnings`，不再静默删用户可能手改过的正文。
+- 验收：
+  - 单测：`test_deck_text`（23 条夹具 + 幂等 + 截断）、`test_deck_fill`（16 项）、`test_deck_book`（26 项）全部通过；deck 相关五个测试文件 62 项通过；全量 `discover` 87 项仍只有此前 5 个无关失败（4 个 `test_conversion` + `test_media_compress` 缺 numpy）。
+  - 命令行实测（本机配置的 AI 端点）：同一份版位请求，修复前返回带「我为您整理了三条核心创新要点：」「版式建议：…」「如需调整…欢迎告知」「--」等杂质的 9 条内容，修复后返回三条干净要点：「全生命周期BIM协同…」「不中断交通快速施工…」「绿色低碳建造…」，无 Markdown、无元话术。
+  - `pnpm typecheck`、`pnpm build` 通过。
+- 未测试：界面里点「AI 补全本页」的回归（本轮只到命令行）；多版位页面的真实模型表现；PowerPoint 引擎路径。

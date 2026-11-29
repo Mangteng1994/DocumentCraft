@@ -152,7 +152,8 @@ export function useDeckSourcePicker(path: string, slide: SearchSlide, workspace:
         rot: 0,
       },
       "body",
-      toMarkdownText(asset.text ?? ""),
+      // 幻灯片不渲染 Markdown，这里直接写纯文本：转义会让「3.5」变成「3\.5」。
+      asset.text ?? "",
     ));
     writeElements(pageId, elements);
     const textIds = new Set(textSelection.map(({ asset }) => asset.shape_id));

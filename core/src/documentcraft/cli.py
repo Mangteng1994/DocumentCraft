@@ -23,6 +23,7 @@ EDITOR_COMMANDS = {
     "deck-scan",
     "deck-render",
     "deck-export",
+    "deck-fill",
 }
 
 
@@ -112,6 +113,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="单位 PPTX 模板；整册草稿可省，按草稿里记录的模板或 16:9 页面尺寸生成",
     )
     export.add_argument("--output", required=True, type=Path, help="新建 PPTX 文件")
+    # 版位补全：提示词与清洗都在 docflow 一侧，参数从标准输入读取。
+    commands.add_parser("deck-fill", help="按版位说明请求 AI 补全整册草稿里的一页")
     return parser
 
 
@@ -148,6 +151,10 @@ def _run_editor_command(args: argparse.Namespace) -> dict:
 
         slide_ids = [int(item) for item in args.slides.split(",") if item.strip()]
         return render_deck_pages(args.source, slide_ids, args.output, _print_json, args.engine)
+    if args.command == "deck-fill":
+        from .deck_fill import fill_page_slots
+
+        return fill_page_slots(editor_api.ai_settings(), _read_payload())
     if args.command == "chat":
         return editor_api.chat_stream(_read_payload(), _print_json)
     if args.command == "compress":

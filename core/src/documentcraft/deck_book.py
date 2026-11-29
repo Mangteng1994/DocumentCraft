@@ -7,6 +7,7 @@
 
 import os
 import shutil
+import time
 import zipfile
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -22,10 +23,12 @@ from .deck_preview import (
     quit_owned_office_app,
 )
 from .deck_minideck import build_minideck
+from .deck_text import meta_sentences, placeholders, strip_markup
 from .templates import ConversionError
 
 # 1 磅 = 12700 EMU；PPTX 的页面与对象尺寸都以磅为单位。
 EMU_PER_POINT = 12700.0
+
 PPTX_FILE_FORMAT = 24
 BLANK_LAYOUT = 12
 TRUE = -1
@@ -167,6 +170,41 @@ def _shape_by_id(slide: Any, shape_id: int, com_error: type[Exception]) -> Any:
     return None
 
 
+PASTE_ATTEMPTS = 3
+PASTE_RETRY_SECONDS = 0.2
+
+
+def _shape_count(slide: Any, com_error: type[Exception]) -> int:
+    """取页上的形状数量；演示软件偶发取不到时按 0 处理。"""
+    with suppress(com_error, AttributeError, TypeError):
+        return int(slide.Shapes.Count)
+    return 0
+
+
+def _pasted_shape(slide: Any, com_error: type[Exception]) -> Any:
+    """把剪贴板里的对象贴到页上并返回它。
+
+    演示软件的 Paste 偶发返回空范围（COM 报 E_INVALIDARG），此时剪贴板内容
+    其实已经贴上了。因此用形状数量是否增加判断成败，失败时重试，最后退回
+    「取页上最新的那个形状」。
+    """
+    for attempt in range(PASTE_ATTEMPTS):
+        before = _shape_count(slide, com_error)
+        pasted = None
+        with suppress(com_error):
+            pasted = slide.Shapes.Paste()
+        after = _shape_count(slide, com_error)
+        if after > before:
+            if pasted is not None:
+                with suppress(com_error):
+                    return pasted.Item(1)
+            with suppress(com_error):
+                return slide.Shapes.Item(after)
+        if attempt + 1 < PASTE_ATTEMPTS:
+            time.sleep(PASTE_RETRY_SECONDS)
+    return None
+
+
 def _place(shape: Any, frame: dict) -> None:
     """把对象摆到草稿坐标上；宽高为 0 时只改位置。"""
     if not frame:
@@ -207,8 +245,10 @@ def _paste_source(
         warnings.append(f"「{label}」在源稿中已找不到，已跳过。")
         return
     shape.Copy()
-    pasted = slide.Shapes.Paste()
-    target = pasted.Item(1) if hasattr(pasted, "Count") else pasted
+    target = _pasted_shape(slide, sources._com_error)
+    if target is None:
+        warnings.append(f"「{label}」这次没能复制进导出的页面，已跳过。")
+        return
     _place(target, _frame_of(element))
     if element.get("render") == "snapshot":
         warnings.append(f"「{label}」按原生对象导出（快照方式暂未单独截图）。")
@@ -233,20 +273,43 @@ def _write_textbox(slide: Any, frame: dict, text: str, size: float, bold: bool =
     return shape
 
 
+def clean_slide_text(text: str) -> str:
+    """导出前的最后一道清洗：去掉 Markdown、HTML 与转义记号。
+
+    幻灯片不渲染 Markdown，列表记号也必须去掉，所以按要点处理。
+    导出只去记号，不删正文——用户可能已经手改过这些文字，静默删除更糟；
+    疑似元话术与占位词改用 warnings 提示，见 `_note_suspicious`。
+    """
+    return strip_markup(text, list_item=True)
+
+
+def _note_suspicious(text: str, page_number: int, warnings: list[str]) -> None:
+    """把仍留在页面上的 AI 说明性句子与占位词记进导出警告。"""
+    _, dropped = meta_sentences(text)
+    if dropped:
+        sample = dropped[0][:20]
+        warnings.append(f"第 {page_number} 页有疑似 AI 说明性文字：『{sample}』")
+    found = placeholders(text)
+    if found:
+        warnings.append(f"第 {page_number} 页含占位词：{'、'.join(sorted(set(found)))}")
+
+
 def _ai_text(element: dict) -> tuple[str, bool, float]:
     """把 AI 内容整理成文本、是否加粗与建议字号。"""
     content = element.get("content") if isinstance(element.get("content"), dict) else {}
     kind = element.get("kind")
     if kind == "title":
-        return str(content.get("title") or ""), True, 28.0
+        return clean_slide_text(str(content.get("title") or "")), True, 28.0
     if kind == "bullets":
-        bullets = [str(item) for item in content.get("bullets") or [] if str(item).strip()]
+        bullets = [clean_slide_text(str(item)) for item in content.get("bullets") or []]
+        bullets = [item for item in bullets if item.strip()]
         return "\n".join(f"• {item}" for item in bullets), False, 18.0
     if kind == "paragraph":
-        paragraphs = [str(item) for item in content.get("paragraphs") or [] if str(item).strip()]
+        paragraphs = [clean_slide_text(str(item)) for item in content.get("paragraphs") or []]
+        paragraphs = [item for item in paragraphs if item.strip()]
         return "\n".join(paragraphs), False, 16.0
     if kind == "callout":
-        return str(content.get("callout") or ""), False, 16.0
+        return clean_slide_text(str(content.get("callout") or "")), False, 16.0
     table = content.get("table")
     if isinstance(table, dict):
         rows = [" | ".join(str(cell) for cell in table.get("header") or [])]
@@ -274,7 +337,7 @@ def _write_table(slide: Any, frame: dict, table: dict) -> bool:
     return True
 
 
-def _write_ai(slide: Any, element: dict, warnings: list[str]) -> None:
+def _write_ai(slide: Any, element: dict, warnings: list[str], page_number: int) -> None:
     frame = _frame_of(element)
     content = element.get("content") if isinstance(element.get("content"), dict) else {}
     table = content.get("table")
@@ -284,6 +347,7 @@ def _write_ai(slide: Any, element: dict, warnings: list[str]) -> None:
     if not text.strip():
         warnings.append("有一个 AI 元素没有内容，已跳过。")
         return
+    _note_suspicious(text, page_number, warnings)
     if element.get("kind") == "callout":
         shape = slide.Shapes.AddShape(ROUNDED_RECTANGLE, _points(frame["x"]), _points(frame["y"]),
                                       max(1.0, _points(frame["cx"])), max(1.0, _points(frame["cy"])))
@@ -294,11 +358,14 @@ def _write_ai(slide: Any, element: dict, warnings: list[str]) -> None:
     _write_textbox(slide, frame, text, size, bold)
 
 
-def _write_text_element(slide: Any, element: dict) -> None:
+def _write_text_element(slide: Any, element: dict, warnings: list[str], page_number: int) -> None:
     frame = _frame_of(element)
-    text = str(element.get("markdown") or "")
+    raw = str(element.get("markdown") or "")
+    text = clean_slide_text(raw)
     if not text.strip():
         return
+    if text != raw.strip():
+        _note_suspicious(raw, page_number, warnings)
     size = 28.0 if element.get("role") == "title" else 16.0
     if element.get("role") == "caption":
         size = 12.0
@@ -386,9 +453,9 @@ def _build_book(
                 if origin == "source":
                     _paste_source(slide, element, sources, warnings)
                 elif origin == "text":
-                    _write_text_element(slide, element)
+                    _write_text_element(slide, element, warnings, page.index + 1)
                 elif origin == "ai":
-                    _write_ai(slide, element, warnings)
+                    _write_ai(slide, element, warnings, page.index + 1)
             _set_notes(slide, page.speaker_notes)
         staged = directory / "book.pptx"
         document.SaveAs(str(staged), PPTX_FILE_FORMAT)

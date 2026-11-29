@@ -2,7 +2,15 @@
 
 import unittest
 
-from documentcraft.deck_book import _ai_text, _book_pages, _page_is_visible, _points, _slide_size
+from documentcraft.deck_book import (
+    _ai_text,
+    _book_pages,
+    _note_suspicious,
+    _page_is_visible,
+    _points,
+    _slide_size,
+    clean_slide_text,
+)
 from documentcraft.templates import ConversionError
 
 
@@ -138,5 +146,49 @@ class PageVisibilityTest(unittest.TestCase):
         self.assertFalse(_page_is_visible(pages[0]))
 
 
+class CleanSlideTextTest(unittest.TestCase):
+    def test_markdown_emphasis_is_removed(self):
+        self.assertEqual(clean_slide_text("**技术融合创新**"), "技术融合创新")
+        self.assertEqual(clean_slide_text("*创新点说明：**"), "创新点说明：")
+
+    def test_list_and_heading_markings_are_removed(self):
+        self.assertEqual(clean_slide_text("- 实现动态处理"), "实现动态处理")
+        self.assertEqual(clean_slide_text("### 用户场景重构"), "用户场景重构")
+        self.assertEqual(clean_slide_text("1. 第一条"), "第一条")
+
+    def test_meta_answer_is_kept_but_warned(self):
+        text = "根据您提供的JSON指令，需要更多背景信息。以下是示例框架。"
+        warnings = []
+        _note_suspicious(text, 2, warnings)
+        self.assertEqual(clean_slide_text(text), text)
+        self.assertTrue(any("第 2 页" in item for item in warnings))
+
+    def test_placeholder_is_warned(self):
+        warnings = []
+        _note_suspicious("【项目名称】已完成验收", 1, warnings)
+        self.assertTrue(any("占位词" in item for item in warnings))
+
+    def test_plain_text_is_kept(self):
+        self.assertEqual(clean_slide_text("正常内容保持不变"), "正常内容保持不变")
+
+    def test_math_symbol_star_is_kept(self):
+        self.assertEqual(clean_slide_text("面积 2*3 平方米"), "面积 2*3 平方米")
+
+    def test_bullets_with_markup_are_cleaned(self):
+        text, _, _ = _ai_text({
+            "kind": "bullets",
+            "content": {"bullets": ["**技术融合创新**", "1. 三端协同"]},
+        })
+        self.assertEqual(text, "• 技术融合创新\n• 三端协同")
+
+    def test_bullet_markers_are_not_doubled(self):
+        text, _, _ = _ai_text({
+            "kind": "bullets",
+            "content": {"bullets": ["- 动态数据实时处理"]},
+        })
+        self.assertEqual(text, "• 动态数据实时处理")
+
+
 if __name__ == "__main__":
     unittest.main()
+

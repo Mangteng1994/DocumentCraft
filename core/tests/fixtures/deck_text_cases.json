@@ -1,0 +1,179 @@
+[
+  {
+    "name": "成对星号强调",
+    "rule": "R5",
+    "block": { "kind": "title", "text": "**技术融合创新**" },
+    "expect": { "text": "技术融合创新" }
+  },
+  {
+    "name": "半截强调符",
+    "rule": "R5/R6",
+    "block": { "kind": "title", "text": "*创新点说明：**" },
+    "expect": { "text": "创新点说明：" }
+  },
+  {
+    "name": "三级标题",
+    "rule": "R7",
+    "block": { "kind": "title", "text": "### 用户场景重构" },
+    "expect": { "text": "用户场景重构" }
+  },
+  {
+    "name": "编号列表项",
+    "rule": "R10/R11",
+    "block": { "kind": "bullets", "items": ["1. 首创三端协同工作流"] },
+    "expect": { "items": ["首创三端协同工作流"] }
+  },
+  {
+    "name": "项目符号列表项",
+    "rule": "R10",
+    "block": { "kind": "bullets", "items": ["- 动态数据实时处理", "• 响应速度提升"] },
+    "expect": { "items": ["动态数据实时处理", "响应速度提升"] }
+  },
+  {
+    "name": "行内代码",
+    "rule": "R2",
+    "block": { "kind": "paragraph", "text": "使用 `deck-fill` 命令" },
+    "expect": { "text": "使用 deck-fill 命令" }
+  },
+  {
+    "name": "HTML 标签与换行",
+    "rule": "R3",
+    "block": { "kind": "paragraph", "text": "第一行<br>第二行 <span>加粗</span>" },
+    "expect": { "text": "第一行第二行 加粗" }
+  },
+  {
+    "name": "Markdown 链接保留文字",
+    "rule": "R4",
+    "block": { "kind": "paragraph", "text": "见[官网](https://example.test/a?b=1)说明" },
+    "expect": { "text": "见官网说明" }
+  },
+  {
+    "name": "图片链接整段删除",
+    "rule": "R4",
+    "block": { "kind": "paragraph", "text": "前文![截图](images/a.png)后文" },
+    "expect": { "text": "前文后文" }
+  },
+  {
+    "name": "表格行删除",
+    "rule": "R9",
+    "block": { "kind": "paragraph", "text": "| 指标 | 值 |\n| --- | --- |" },
+    "expect": { "reason": "empty" }
+  },
+  {
+    "name": "转义标点还原",
+    "rule": "R8",
+    "block": { "kind": "paragraph", "text": "路面宽 3\\.5 m 与 1\\.2 \\(含路肩\\)" },
+    "expect": { "text": "路面宽 3.5 m 与 1.2 (含路肩)" }
+  },
+  {
+    "name": "算式星号保留",
+    "rule": "R5/R6",
+    "block": { "kind": "paragraph", "text": "面积 3*4 与 2*3*4 平方米" },
+    "expect": { "text": "面积 3*4 与 2*3*4 平方米" }
+  },
+  {
+    "name": "下划线标识符保留",
+    "rule": "R5",
+    "block": { "kind": "paragraph", "text": "snake_case 命名不处理" },
+    "expect": { "text": "snake_case 命名不处理" }
+  },
+  {
+    "name": "标签行与下文合并",
+    "rule": "R12",
+    "block": { "kind": "paragraph", "text": "创新点说明：\n采用 BIM 协同设计" },
+    "expect": { "text": "创新点说明：采用 BIM 协同设计" }
+  },
+  {
+    "name": "中文断行合并",
+    "rule": "R13",
+    "block": { "kind": "paragraph", "text": "项目覆盖全生命周期\n管理与养护" },
+    "expect": { "text": "项目覆盖全生命周期管理与养护" }
+  },
+  {
+    "name": "空行分段保留",
+    "rule": "R14",
+    "block": { "kind": "paragraph", "text": "第一段内容\n\n第二段内容" },
+    "expect": { "text": "第一段内容\n第二段内容" }
+  },
+  {
+    "name": "元话术整句删除",
+    "rule": "R15",
+    "block": {
+      "kind": "paragraph",
+      "text": "根据您提供的JSON指令，需要更多背景信息。项目实现了协同设计。"
+    },
+    "expect": { "text": "项目实现了协同设计。" }
+  },
+  {
+    "name": "整块示例框架丢弃",
+    "rule": "R15",
+    "block": {
+      "kind": "bullets",
+      "items": [
+        "根据您提供的JSON指令，项目创新点的具体要求需要更多背景信息才能生成精准内容。",
+        "以下是一个基于通用场景的示例框架，实际内容需根据项目细节调整："
+      ]
+    },
+    "expect": { "reason": "meta-example" }
+  },
+  {
+    "name": "占位词保留并告警",
+    "rule": "R16",
+    "block": { "kind": "bullets", "items": ["【项目名称】已完成验收"] },
+    "expect": { "items": ["【项目名称】已完成验收"], "warnings": 1 }
+  },
+  {
+    "name": "要点去句号",
+    "rule": "R18",
+    "block": { "kind": "bullets", "items": ["提升响应速度。"] },
+    "expect": { "items": ["提升响应速度"] }
+  },
+  {
+    "name": "首行残留标点",
+    "rule": "R18",
+    "block": { "kind": "paragraph", "text": "：这是正文。" },
+    "expect": { "text": "这是正文。" }
+  },
+  {
+    "name": "代码围栏整段消失",
+    "rule": "R2",
+    "block": { "kind": "paragraph", "text": "```json\n{\"a\":1}\n```" },
+    "expect": { "reason": "empty" }
+  },
+  {
+    "name": "普通句子不被误判",
+    "rule": "R15",
+    "block": { "kind": "paragraph", "text": "以下是本项目三项创新。" },
+    "expect": { "text": "以下是本项目三项创新。" }
+  },
+  {
+    "name": "我为您整理式开头",
+    "rule": "R15",
+    "block": { "kind": "paragraph", "text": "我为您整理了三条核心创新要点：" },
+    "expect": { "reason": "meta-example" }
+  },
+  {
+    "name": "排版议论",
+    "rule": "R15",
+    "block": {
+      "kind": "bullets",
+      "items": ["版式建议：三条要点可采用横向三栏卡片式布局，符合横向宽版位的视觉重心"]
+    },
+    "expect": { "reason": "meta-example" }
+  },
+  {
+    "name": "结尾客套",
+    "rule": "R15",
+    "block": {
+      "kind": "bullets",
+      "items": ["如需调整每条要点的表述侧重点或补充具体数据，欢迎告知"]
+    },
+    "expect": { "reason": "meta-example" }
+  },
+  {
+    "name": "分隔行",
+    "rule": "R18",
+    "block": { "kind": "bullets", "items": ["--", "真正的要点"] },
+    "expect": { "items": ["真正的要点"] }
+  }
+]
