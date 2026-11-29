@@ -86,8 +86,9 @@ function ActiveOverlay({ overlay }: { overlay: Overlay }) {
   if (overlay.kind === "compress") {
     return <CompressDialog />;
   }
+  // 组汇报工作台挂在文档主区里（见 App 的 main），不在这里按浮层渲染。
   if (overlay.kind === "deck") {
-    return <DeckOverlay />;
+    return null;
   }
   return <QuickAsk commandName={overlay.commandName} />;
 }
@@ -264,6 +265,8 @@ export function App() {
             <MarkdownEditor />
           </div>
           {!hasDocument && <WelcomeView />}
+          {/* 组汇报工作台占满文档主区，左侧文件树与大纲保持可用。 */}
+          {overlay?.kind === "deck" && <DeckOverlay />}
           {/* 搜索结果预览页盖在文档区上，编辑器保持挂载，关闭后原样恢复。 */}
           {preview?.slide ? (
             <DeckSourcePreview

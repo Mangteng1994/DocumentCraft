@@ -242,3 +242,33 @@ export async function fillPageSlots(
   }
   return { elements, skipped, overflow };
 }
+
+
+/** 生图请求体与返回体是 docflow `deck-image` 的契约。 */
+export interface DeckImageRequest {
+  elementId: string;
+  /** 整册草稿所在目录：生成的图片写进它的 assets/。 */
+  directory: string;
+  pageTitle: string;
+  instruction: string;
+  caption: string;
+}
+
+export interface DeckImageResult {
+  assets: string;
+  width: number;
+  height: number;
+  model: string;
+  prompt: string;
+  revisedPrompt: string;
+}
+
+/**
+ * 请求 AI 为图片版位绘制一张配图。
+ *
+ * 提示词在 docflow 一侧拼，只带页标题、版位说明与图注；这里只把画面要求送出去，
+ * 不外发旧稿内容、页图与其他页。
+ */
+export function generateSlotImage(request: DeckImageRequest): Promise<DeckImageResult> {
+  return docflow<DeckImageResult>(["deck-image"], { input: request });
+}

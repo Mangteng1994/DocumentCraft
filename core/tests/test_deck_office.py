@@ -12,7 +12,7 @@ from lxml import etree
 from documentcraft.deck_chart import bind_embedded_chart_ranges
 from documentcraft.deck_export import Asset, Box, _remove_title_guides, _slots_with_tables
 from documentcraft.deck_parts import _position_shape
-from documentcraft.deck_preview import find_office_slide
+from documentcraft.deck_preview import SHAPE_LABELS, _shape_kind, find_office_slide
 from documentcraft.templates import ConversionError
 
 
@@ -137,3 +137,38 @@ class DeckLayoutTest(unittest.TestCase):
         self.assertLessEqual(picture.left + picture.width, chart.left)
         self.assertLess(picture.top + picture.height, table.top)
         self.assertLessEqual(table.top + table.height, area.top + area.height)
+
+class DeckMediaAssetTest(unittest.TestCase):
+    """视频与音频以图片形状存放封面，素材清单要把它们当成可复用的视频对象。"""
+
+    PREFIX = (
+        'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+        'xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"'
+    )
+
+    def pic(self, inner: str = "") -> etree.Element:
+        return etree.fromstring(
+            f"""<p:pic {self.PREFIX}>
+              <p:nvPicPr><p:cNvPr id="4" name="媒体 4"/><p:cNvPicPr/><p:nvPr>{inner}</p:nvPr></p:nvPicPr>
+              <p:blipFill><a:blip r:embed="rId9"/></p:blipFill>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="514350"/></a:xfrm></p:spPr>
+            </p:pic>"""
+        )
+
+    def test_video_file_marker_makes_the_picture_a_video(self) -> None:
+        shape = self.pic('<a:videoFile r:link="rId10"/><p14:media r:embed="rId11"/>')
+
+        self.assertEqual(_shape_kind(shape), ("video", "nvPicPr"))
+
+    def test_audio_file_marker_is_kept_as_media_too(self) -> None:
+        shape = self.pic('<a:audioFile r:link="rId12"/>')
+
+        self.assertEqual(_shape_kind(shape), ("video", "nvPicPr"))
+
+    def test_plain_picture_stays_an_image(self) -> None:
+        self.assertEqual(_shape_kind(self.pic()), ("image", "nvPicPr"))
+
+    def test_video_has_a_chinese_label(self) -> None:
+        self.assertEqual(SHAPE_LABELS["video"], "视频")

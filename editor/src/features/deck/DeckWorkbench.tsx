@@ -2,17 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Plus, RotateCcw, RotateCw, Save, Trash2, X } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { StatusLine } from "../../components/Dialog";
-import { fileName } from "../../paths";
+import { fileName, parentDirectory } from "../../paths";
 import { iconSize } from "../../styles/tokens";
 import { DeckBookPreview } from "./DeckBookPreview";
 import { DeckSourceDialog } from "./DeckSourceDialog";
-import { confirmDeckAi, fillPageSlots, pendingSlots } from "./deckAi";
+import { confirmDeckAi, fillPageSlots, generateSlotImage, pendingSlots } from "./deckAi";
 import { useDeckDraft } from "./deckDraft";
 import { DECK_EXTENSION, isDeckPath } from "./deckFile";
 import {
   DEFAULT_SLIDE_SIZE,
   EMU_PER_CSS_PX,
   clampFrame,
+  inplaceFrame,
+  limitFrame,
   createSlotElement,
   createTextElement,
   deckFromLegacyDraft,
@@ -264,6 +266,31 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
       return;
     }
     useDeckStore.getState().updateElement(page.id, elementId, patch);
+  };
+
+  /**
+   * 把自动排版的素材放到画布上。
+   *
+   * 只写 placement 的话，元素仍然没有矩形，画布上依旧拖不动，导出也还是按自动
+   * 排版走。这里同时给出矩形：有源矩形就按原位换算，否则落在正文带里。
+   */
+  const freePlace = (element: DeckElement) => {
+    if (!page) {
+      return;
+    }
+    let frame = element.frame;
+    if (!frame) {
+      if (element.origin === "source" && element.sourceFrame) {
+        frame = inplaceFrame(element.sourceFrame, size);
+      } else {
+        frame = defaultFrame(size, PLACE_BANDS.body, occupiedFrames(page));
+      }
+    }
+    const patch: Record<string, unknown> = { frame: limitFrame(frame, size) };
+    if (element.origin === "source") {
+      patch.placement = "free";
+    }
+    useDeckStore.getState().updateElement(page.id, element.id, patch as Partial<DeckElement>);
   };
 
   const removeElement = (elementId: string) => {
@@ -593,6 +620,7 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
               element={selected}
               onChange={(patch) => patchElement(selected.id, patch)}
               onRemove={() => removeElement(selected.id)}
+              onFreePlace={() => freePlace(selected)}
             />
           )}
         </aside>
@@ -662,9 +690,11 @@ interface ElementInspectorProps {
   element: DeckElement;
   onChange: (patch: Partial<DeckElement>) => void;
   onRemove: () => void;
+  /** 把自动排版的素材真正放到画布上（同时写 placement 与矩形）。 */
+  onFreePlace: () => void;
 }
 
-function ElementInspector({ element, onChange, onRemove }: ElementInspectorProps) {
+function ElementInspector({ element, onChange, onRemove, onFreePlace }: ElementInspectorProps) {
   const frame = element.frame;
   const setFrameKey = (key: "x" | "y" | "cx" | "cy", raw: string) => {
     const value = Number.parseInt(raw, 10);
@@ -694,7 +724,7 @@ function ElementInspector({ element, onChange, onRemove }: ElementInspectorProps
         <StatusLine text="这一项按目标页自动排版，位置由导出时的版式决定。" />
       )}
       {element.origin === "source" && (
-        <SourceInspector element={element} onChange={onChange} />
+        <SourceInspector element={element} onChange={onChange} onFreePlace={onFreePlace} />
       )}
       {element.origin === "text" && (
         <label className="dc-deck-field">
@@ -771,6 +801,40 @@ function AiInspector({ element, onChange }: AiInspectorProps) {
       setBusy(false);
     }
   };
+  /** 让 AI 直接画一张：提示词由 docflow 拼，图片落进草稿目录的 assets/。 */
+  const generatePicture = async () => {
+    if (!image) {
+      return;
+    }
+    const state = useDeckStore.getState();
+    const deckPath = state.file?.path;
+    if (!deckPath) {
+      return;
+    }
+    const page = state.file?.deck.pages.find((item) => item.id === state.activePageId);
+    setBusy(true);
+    setError("");
+    try {
+      const result = await generateSlotImage({
+        elementId: element.id,
+        directory: parentDirectory(deckPath),
+        pageTitle: page?.title ?? "",
+        instruction: image.intent,
+        caption: image.caption,
+      });
+      setImage({
+        path: result.assets,
+        pixelWidth: result.width,
+        pixelHeight: result.height,
+        origin: "generated",
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (element.kind !== "image" || !image) {
     return (
       <div className="dc-deck-inspector-block">
@@ -813,6 +877,9 @@ function AiInspector({ element, onChange }: AiInspectorProps) {
         <button type="button" className="dc-button is-primary" onClick={() => void choosePicture()} disabled={busy}>
           {busy ? "正在导入…" : image.path ? "换一张图片" : "选择图片"}
         </button>
+        <button type="button" className="dc-button" onClick={() => void generatePicture()} disabled={busy}>
+          {busy ? "请稍候…" : "AI 生成图片"}
+        </button>
         {image.path && (
           <button
             type="button"
@@ -839,9 +906,12 @@ function AiInspector({ element, onChange }: AiInspectorProps) {
 function SourceInspector({
   element,
   onChange,
+  onFreePlace,
 }: {
   element: DeckSourceElement;
   onChange: (patch: Partial<DeckElement>) => void;
+  /** 把自动排版的素材放到画布上：同时给出 placement 与矩形，只改标记会让它继续按自动排版导出。 */
+  onFreePlace: () => void;
 }) {
   return (
     <div className="dc-deck-inspector-block">
@@ -876,7 +946,7 @@ function SourceInspector({
         <button
           type="button"
           className="dc-link-button"
-          onClick={() => onChange({ placement: "free" } as Partial<DeckElement>)}
+          onClick={onFreePlace}
         >
           当前按自动排版，改为自由摆放到画布上
         </button>

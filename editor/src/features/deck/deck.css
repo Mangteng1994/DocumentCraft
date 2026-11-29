@@ -51,8 +51,16 @@
   width: 100%;
 }
 
-.dc-deck-stage {
+/* 缩放后的舞台按 frame 的布局尺寸占位，避免 1280px 的轨道把画布区撑出滚动条。 */
+.dc-deck-stage-frame {
   position: relative;
+  overflow: hidden;
+}
+
+.dc-deck-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
   overflow: hidden;
   background: var(--dc-color-deck-stage);
   border: var(--dc-border);
@@ -72,10 +80,12 @@
   overflow: hidden;
   cursor: grab;
   touch-action: none;
+  user-select: none;
 }
 
+/* 自动排版的素材现在也能拖动：按下时按屏幕位置反推矩形。 */
 .dc-deck-el.is-auto {
-  cursor: default;
+  cursor: grab;
 }
 
 .dc-deck-el.is-selected {
@@ -109,11 +119,21 @@
   position: absolute;
   right: 0;
   bottom: 0;
-  width: var(--dc-size-deck-handle);
-  height: var(--dc-size-deck-handle);
+  width: calc(var(--dc-size-deck-handle) / var(--dc-deck-stage-scale, 1));
+  height: calc(var(--dc-size-deck-handle) / var(--dc-deck-stage-scale, 1));
   background: var(--dc-color-accent);
   border: var(--dc-border-width) solid var(--dc-color-surface-raised);
   cursor: nwse-resize;
+}
+
+/* 控制柄画在缩放过的舞台里，命中区按缩放倍数补偿，屏幕上始终有 14 px。 */
+.dc-deck-handle::before {
+  position: absolute;
+  content: "";
+  right: calc(-1 * (var(--dc-size-deck-handle-hit) - var(--dc-size-deck-handle)) / 2 / var(--dc-deck-stage-scale, 1));
+  bottom: calc(-1 * (var(--dc-size-deck-handle-hit) - var(--dc-size-deck-handle)) / 2 / var(--dc-deck-stage-scale, 1));
+  width: calc(var(--dc-size-deck-handle-hit) / var(--dc-deck-stage-scale, 1));
+  height: calc(var(--dc-size-deck-handle-hit) / var(--dc-deck-stage-scale, 1));
 }
 
 .dc-deck-guide {
@@ -232,20 +252,15 @@
 }
 
 /* 整册工作台：左侧页列表、中间画布、右侧本页与素材。 */
+/* 工作台占满文档主区（.dc-main 是定位上下文），左侧文件树与大纲因此仍可操作。 */
 .dc-deck-workbench {
-  position: fixed;
-  inset: var(--dc-space-md);
-  z-index: var(--dc-z-dialog);
+  position: absolute;
+  inset: 0;
+  z-index: var(--dc-z-popover);
   display: flex;
   flex-direction: column;
-  width: min(var(--dc-size-deck-workbench), calc(100vw - 2 * var(--dc-space-md)));
-  height: var(--dc-size-deck-workbench-height);
-  margin: auto;
   overflow: hidden;
   background: var(--dc-color-surface-raised);
-  border: var(--dc-border);
-  border-radius: var(--dc-radius-lg);
-  box-shadow: var(--dc-shadow-dialog);
 }
 
 .dc-deck-workbench.is-start {
@@ -582,4 +597,131 @@
   color: var(--dc-color-ink-muted);
   font-size: var(--dc-font-size-sm);
   line-height: var(--dc-line-height-ui);
+}
+
+/* 从旧稿加入素材（DC-091）：左边是旧稿页大纲，右边是这一页的预览与对象清单。 */
+.dc-deck-source {
+  position: fixed;
+  inset: var(--dc-space-md);
+  z-index: calc(var(--dc-z-dialog) + 1);
+  display: flex;
+  flex-direction: column;
+  width: min(var(--dc-size-deck-workbench), calc(100vw - 2 * var(--dc-space-md)));
+  height: var(--dc-size-deck-workbench-height);
+  margin: auto;
+  overflow: hidden;
+  background: var(--dc-color-surface-raised);
+  border: var(--dc-border);
+  border-radius: var(--dc-radius-lg);
+  box-shadow: var(--dc-shadow-dialog);
+}
+
+.dc-deck-source-body {
+  display: grid;
+  grid-template-columns: var(--dc-size-deck-source-pages) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.dc-deck-source-pages {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--dc-space-sm);
+  overflow: auto;
+  border-right: var(--dc-border);
+}
+
+.dc-deck-source-page-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-2xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dc-deck-source-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-2xs);
+  width: 100%;
+  padding: var(--dc-space-sm);
+  text-align: left;
+  background: none;
+  border: var(--dc-border);
+  border-radius: var(--dc-radius-md);
+  cursor: pointer;
+}
+
+.dc-deck-source-page:hover {
+  background: var(--dc-color-surface-hover);
+}
+
+.dc-deck-source-page.is-active {
+  background: var(--dc-color-accent-soft);
+  border-color: var(--dc-color-accent);
+}
+
+.dc-deck-source-page-number,
+.dc-deck-source-page-count {
+  font-size: var(--dc-font-size-xs);
+  color: var(--dc-color-ink-muted);
+}
+
+.dc-deck-source-page-title {
+  overflow: hidden;
+  font-size: var(--dc-font-size-sm);
+  font-weight: var(--dc-font-weight-medium);
+  color: var(--dc-color-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dc-deck-source-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-sm);
+  min-height: 0;
+  padding: var(--dc-space-md);
+  overflow: auto;
+}
+
+.dc-deck-source-preview {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dc-deck-source-assets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dc-space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dc-deck-source-asset {
+  display: flex;
+  align-items: center;
+  gap: var(--dc-space-xs);
+  padding: var(--dc-space-2xs) var(--dc-space-sm);
+  font-size: var(--dc-font-size-sm);
+  border: var(--dc-border);
+  border-radius: var(--dc-radius-pill);
+  cursor: pointer;
+}
+
+.dc-deck-source-asset-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dc-deck-source-asset-kind {
+  font-size: var(--dc-font-size-xs);
+  color: var(--dc-color-ink-muted);
 }

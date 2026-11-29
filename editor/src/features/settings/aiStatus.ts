@@ -16,6 +16,10 @@ export interface AiStatus {
   env_key: boolean;
   /** 本机设置文件里是否已有加密保存的 API Key。 */
   saved_key: boolean;
+  /** 生图模型名，留空表示用 docflow 里的默认值。 */
+  image_model: string;
+  image_size: string;
+  image_quality: string;
 }
 
 export interface ChatGPTModel {

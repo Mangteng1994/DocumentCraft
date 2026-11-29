@@ -64,7 +64,7 @@ def _placeholder_type(shape: ET.Element) -> str:
 def _page_summary(part: str, slide: ET.Element, width: int, height: int) -> dict:
     """汇总一页的标题、文字与各类对象数量。"""
     texts: list[str] = []
-    counts = {"text": 0, "image": 0, "table": 0, "chart": 0, "group": 0}
+    counts = {"text": 0, "image": 0, "video": 0, "table": 0, "chart": 0, "group": 0}
     title = ""
     tree = slide.find("./{*}cSld/{*}spTree")
     if tree is None:

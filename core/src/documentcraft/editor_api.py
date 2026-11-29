@@ -410,6 +410,9 @@ def ai_status() -> dict:
         "account": saved_account(),
         "env_key": bool(os.environ.get("OPENAI_API_KEY")),
         "saved_key": bool(_text_value(values, "api_key")),
+        "image_model": _text_value(values, "image_model"),
+        "image_size": _text_value(values, "image_size"),
+        "image_quality": _text_value(values, "image_quality"),
     }
 
 
@@ -430,6 +433,10 @@ def save_ai_settings(payload: dict) -> dict:
         "model": _text_value(payload, "model", DEFAULT_MODEL).strip(),
         "chatgpt_model": _text_value(payload, "chatgpt_model").strip(),
         "chatgpt_effort": _text_value(payload, "chatgpt_effort").strip(),
+        # 生图设置：留空表示用 ai_image 里的默认模型与尺寸。
+        "image_model": _text_value(payload, "image_model").strip(),
+        "image_size": _text_value(payload, "image_size").strip(),
+        "image_quality": _text_value(payload, "image_quality").strip(),
     }
     if "api_key" in payload:
         values["api_key"] = protect_secret(_text_value(payload, "api_key").strip())

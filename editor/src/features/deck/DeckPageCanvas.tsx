@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { resolveImageSource } from "../../editor/assets";
 import { deckCanvas } from "../../styles/tokens";
+import { limitFrame, moveFrame, resizeFrame } from "./deckDrag";
 import {
   EMU_PER_CSS_PX,
-  elementGuides,
   frameToCss,
   pageCssSize,
-  pageGuides,
   pageSize,
   resolveFrame,
-  snapPosition,
   type DeckAiElement,
   type DeckDocument,
   type DeckElement,
@@ -18,7 +16,7 @@ import {
   type DeckPage,
   type DeckSourceElement,
   type DeckTextElement,
-  type SlideSize,
+
 } from "./deckModel";
 import { useSourcePageImage } from "./deckSource";
 
@@ -35,8 +33,12 @@ interface DeckPageCanvasProps {
   index?: number;
 }
 
-/** 舞台按容器宽度等比缩放，元素内部一律用页面 CSS px 定位。 */
-function useStageScale(stageWidth: number) {
+/**
+ * 舞台按容器宽高两个方向等比缩放，元素内部一律用页面 CSS px 定位。
+ *
+ * 只按宽度算会在矮窗口里把整页顶出可视区，所以要同时看高度。
+ */
+function useStageScale(stageWidth: number, stageHeight: number) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   useEffect(() => {
@@ -46,15 +48,19 @@ function useStageScale(stageWidth: number) {
     }
     const apply = () => {
       const width = host.clientWidth;
-      if (width > 0) {
-        setScale(Math.min(1, width / stageWidth));
+      const height = host.clientHeight;
+      if (width <= 0) {
+        return;
       }
+      const byWidth = width / stageWidth;
+      const byHeight = height > 0 ? height / stageHeight : byWidth;
+      setScale(Math.min(1, byWidth, byHeight));
     };
     apply();
     const observer = new ResizeObserver(apply);
     observer.observe(host);
     return () => observer.disconnect();
-  }, [stageWidth]);
+  }, [stageWidth, stageHeight]);
   return { hostRef, scale };
 }
 
@@ -190,68 +196,18 @@ function AiVisual({ element }: { element: DeckAiElement }) {
   return <div className="dc-deck-el-note"><span>AI 尚未给出内容</span></div>;
 }
 
-interface SnapResult {
-  frame: DeckFrame;
-  guideX: number | null;
-  guideY: number | null;
-}
-
-/** 把元素矩形夹在页面内，并吸附到页面与其他元素的边缘、中线。 */
-function snapFrame(frame: DeckFrame, size: SlideSize, others: DeckElement[], threshold: number): SnapResult {
-  const page = pageGuides(size);
-  const extra = elementGuides(others);
-  const vertical = [...page.vertical, ...extra.vertical];
-  const horizontal = [...page.horizontal, ...extra.horizontal];
-  const left = snapPosition(frame.x, vertical, threshold);
-  const centerX = snapPosition(Math.round(frame.x + frame.cx / 2), vertical, threshold);
-  const right = snapPosition(frame.x + frame.cx, vertical, threshold);
-  const top = snapPosition(frame.y, horizontal, threshold);
-  const centerY = snapPosition(Math.round(frame.y + frame.cy / 2), horizontal, threshold);
-  const bottom = snapPosition(frame.y + frame.cy, horizontal, threshold);
-  let x = frame.x;
-  let guideX: number | null = null;
-  if (left.guide !== null) {
-    x = left.value;
-    guideX = left.guide;
-  } else if (centerX.guide !== null) {
-    x = centerX.value - Math.round(frame.cx / 2);
-    guideX = centerX.guide;
-  } else if (right.guide !== null) {
-    x = right.value - frame.cx;
-    guideX = right.guide;
-  }
-  let y = frame.y;
-  let guideY: number | null = null;
-  if (top.guide !== null) {
-    y = top.value;
-    guideY = top.guide;
-  } else if (centerY.guide !== null) {
-    y = centerY.value - Math.round(frame.cy / 2);
-    guideY = centerY.guide;
-  } else if (bottom.guide !== null) {
-    y = bottom.value - frame.cy;
-    guideY = bottom.guide;
-  }
-  return {
-    frame: {
-      x: Math.max(0, Math.min(x, size.cx - frame.cx)),
-      y: Math.max(0, Math.min(y, size.cy - frame.cy)),
-      cx: frame.cx,
-      cy: frame.cy,
-      rot: frame.rot,
-    },
-    guideX,
-    guideY,
-  };
-}
-
 interface DragState {
   elementId: string;
   mode: "move" | "resize";
   startX: number;
   startY: number;
   frame: DeckFrame;
+  /** 位移还没超过阈值时按点击处理，不写回矩形。 */
+  moved: boolean;
 }
+
+/** 拖动阈值（屏幕像素）。低于它视为点击，避免按下就重排整页。 */
+const DRAG_THRESHOLD_PX = 3;
 
 /** 整册画布：一页文稿画成 HTML，可选中、拖动、缩放。 */
 export function DeckPageCanvas({
@@ -265,77 +221,213 @@ export function DeckPageCanvas({
 }: DeckPageCanvasProps) {
   const size = pageSize(deck);
   const stage = pageCssSize(size);
-  const { hostRef, scale } = useStageScale(stage.width);
+  const { hostRef, scale } = useStageScale(stage.width, stage.height);
+  const stageRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  /** 拖动结束时紧跟一个 click，用它吞掉，避免舞台的 onClick 清掉选中。 */
+  const suppressClickRef = useRef(false);
   const [preview, setPreview] = useState<{ elementId: string; frame: DeckFrame } | null>(null);
   const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
 
   const toEmu = useCallback((pixels: number) => Math.round(pixels / scale * EMU_PER_CSS_PX), [scale]);
 
+  /**
+   * 没有矩形的元素（自动排版素材、旧版导入的正文）第一次按下时，
+   * 用它在屏幕上的位置反推一个矩形，这样它也能被拖动。
+   */
+  const domFrame = useCallback(
+    (elementId: string): DeckFrame | null => {
+      const stageElement = stageRef.current;
+      const target = stageElement?.querySelector<HTMLElement>(`[data-element-id="${elementId}"]`);
+      if (!stageElement || !target) {
+        return null;
+      }
+      const stageRect = stageElement.getBoundingClientRect();
+      const rect = target.getBoundingClientRect();
+      return {
+        x: Math.round((rect.left - stageRect.left) / scale * EMU_PER_CSS_PX),
+        y: Math.round((rect.top - stageRect.top) / scale * EMU_PER_CSS_PX),
+        cx: Math.max(EMU_PER_CSS_PX, Math.round(rect.width / scale * EMU_PER_CSS_PX)),
+        cy: Math.max(EMU_PER_CSS_PX, Math.round(rect.height / scale * EMU_PER_CSS_PX)),
+        rot: 0,
+      };
+    },
+    [scale],
+  );
+
+  /**
+   * 开始拖动。
+   *
+   * 指针事件用原生 addEventListener 挂在同一个 DOM 元素上：React 的处理函数每次
+   * 重渲染都会换新闭包，拖动途中的预览更新会让旧闭包读不到最新矩形；原生监听
+   * 拿到的始终是同一份状态。同时 preventDefault，阻止文字选择与原生拖放——
+   * 否则在文字元素上第二次按下会触发浏览器拖放，随后事件变成 pointercancel。
+   */
   const beginDrag = (event: ReactPointerEvent<HTMLElement>, element: DeckElement, mode: DragState["mode"]) => {
-    const frame = resolveFrame(element, deck);
+    if (readOnly || element.locked || event.button !== 0) {
+      return;
+    }
+    const frame = resolveFrame(element, deck) ?? domFrame(element.id);
+    if (!frame) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const pointerId = event.pointerId;
+    const target = event.currentTarget;
+    const drag: DragState = {
+      elementId: element.id,
+      mode,
+      startX: event.clientX,
+      startY: event.clientY,
+      frame,
+      moved: false,
+    };
+    dragRef.current = drag;
+    try {
+      target.setPointerCapture(pointerId);
+    } catch {
+      // 捕获失败不影响后续判断：事件同时挂在 window 上。
+    }
+
+    const others = page.elements.filter((item) => item.id !== element.id);
+    const threshold = Math.max(1, Math.round(deckCanvas.snapThreshold / scale * EMU_PER_CSS_PX));
+    /** 旧稿素材缩放时默认锁定宽高比，按住 Shift 解锁。 */
+    const keepAspect = element.origin === "source";
+    let latest: DeckFrame | null = null;
+    let latestGuides: { x: number | null; y: number | null } = { x: null, y: null };
+    let request = 0;
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) {
+        return;
+      }
+      const offsetX = moveEvent.clientX - drag.startX;
+      const offsetY = moveEvent.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(offsetX, offsetY) < DRAG_THRESHOLD_PX) {
+        return;
+      }
+      drag.moved = true;
+      const dx = toEmu(offsetX);
+      const dy = toEmu(offsetY);
+      if (drag.mode === "move") {
+        const result = moveFrame(drag.frame, dx, dy, size, others, threshold);
+        latest = result.frame;
+        latestGuides = { x: result.guideX, y: result.guideY };
+      } else {
+        latest = resizeFrame(drag.frame, dx, dy, size, keepAspect && !moveEvent.shiftKey);
+        latestGuides = { x: null, y: null };
+      }
+      if (request) {
+        return;
+      }
+      request = requestAnimationFrame(() => {
+        request = 0;
+        if (!latest) {
+          return;
+        }
+        setPreview({ elementId: drag.elementId, frame: latest });
+        setGuides(latestGuides);
+      });
+    };
+
+    const detach = () => {
+      window.removeEventListener("pointermove", handleMove, true);
+      window.removeEventListener("pointerup", handleUp, true);
+      window.removeEventListener("pointercancel", handleCancel, true);
+      target.removeEventListener("lostpointercapture", handleCancel as unknown as EventListener, true);
+      if (request) {
+        cancelAnimationFrame(request);
+        request = 0;
+      }
+    };
+
+    const handleUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) {
+        return;
+      }
+      const moved = drag.moved;
+      const frame = latest;
+      detach();
+      dragRef.current = null;
+      setGuides({ x: null, y: null });
+      setPreview(null);
+      if (moved && frame) {
+        suppressClickRef.current = true;
+        onFrameChange?.(drag.elementId, frame);
+        return;
+      }
+      if (!moved && mode === "move") {
+        onSelect?.(element.id);
+      }
+    };
+
+    /** 捕获丢失或指针被取消（例如系统手势）时放弃这次拖动，元素回到原位。 */
+    const handleCancel = (cancelEvent: Event) => {
+      const eventPointer = (cancelEvent as PointerEvent).pointerId;
+      if (typeof eventPointer === "number" && eventPointer !== pointerId) {
+        return;
+      }
+      detach();
+      dragRef.current = null;
+      setGuides({ x: null, y: null });
+      setPreview(null);
+    };
+
+    window.addEventListener("pointermove", handleMove, true);
+    window.addEventListener("pointerup", handleUp, true);
+    window.addEventListener("pointercancel", handleCancel, true);
+    target.addEventListener("lostpointercapture", handleCancel as unknown as EventListener, true);
+  };
+
+  /** 键盘微调：方向键移动 1 px，按住 Shift 移动 10 px，每次一个撤销步。 */
+  const nudge = (event: ReactKeyboardEvent<HTMLElement>, element: DeckElement) => {
+    const frame = resolveFrame(element, deck) ?? domFrame(element.id);
     if (readOnly || !frame || element.locked) {
       return;
     }
-    event.stopPropagation();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragRef.current = { elementId: element.id, mode, startX: event.clientX, startY: event.clientY, frame };
-    onSelect?.(element.id);
-  };
-
-  const moveDrag = (event: ReactPointerEvent<HTMLElement>) => {
-    const drag = dragRef.current;
-    if (!drag) {
-      return;
-    }
-    const dx = toEmu(event.clientX - drag.startX);
-    const dy = toEmu(event.clientY - drag.startY);
-    const others = page.elements.filter((item) => item.id !== drag.elementId);
-    const threshold = Math.round(deckCanvas.snapThreshold / scale * EMU_PER_CSS_PX);
-    let frame = drag.frame;
-    let guideX: number | null = null;
-    let guideY: number | null = null;
-    if (drag.mode === "move") {
-      const snapped = snapFrame({ ...drag.frame, x: drag.frame.x + dx, y: drag.frame.y + dy }, size, others, threshold);
-      frame = snapped.frame;
-      guideX = snapped.guideX;
-      guideY = snapped.guideY;
+    const step = (event.shiftKey ? 10 : 1) * EMU_PER_CSS_PX;
+    let dx = 0;
+    let dy = 0;
+    if (event.key === "ArrowLeft") {
+      dx = -step;
+    } else if (event.key === "ArrowRight") {
+      dx = step;
+    } else if (event.key === "ArrowUp") {
+      dy = -step;
+    } else if (event.key === "ArrowDown") {
+      dy = step;
     } else {
-      frame = {
-        ...drag.frame,
-        cx: Math.max(EMU_PER_CSS_PX, Math.min(drag.frame.cx + dx, size.cx - drag.frame.x)),
-        cy: Math.max(EMU_PER_CSS_PX, Math.min(drag.frame.cy + dy, size.cy - drag.frame.y)),
-      };
-    }
-    setPreview({ elementId: drag.elementId, frame });
-    setGuides({ x: guideX, y: guideY });
-  };
-
-  const endDrag = (event: ReactPointerEvent<HTMLElement>) => {
-    const drag = dragRef.current;
-    if (!drag) {
       return;
     }
-    dragRef.current = null;
-    setGuides({ x: null, y: null });
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    const frame = preview?.elementId === drag.elementId ? preview.frame : null;
-    setPreview(null);
-    if (frame) {
-      onFrameChange?.(drag.elementId, frame);
-    }
+    event.preventDefault();
+    event.stopPropagation();
+    onFrameChange?.(element.id, limitFrame({ ...frame, x: frame.x + dx, y: frame.y + dy }, size));
   };
 
   return (
     <div className="dc-deck-stage-host" ref={hostRef}>
       <div
-        className="dc-deck-stage"
-        style={{ width: stage.width, height: stage.height, transform: `scale(${scale})` }}
-        role="presentation"
-        onClick={() => onSelect?.(null)}
+        className="dc-deck-stage-frame"
+        style={{
+          width: Math.round(stage.width * scale),
+          height: Math.round(stage.height * scale),
+          ["--dc-deck-stage-scale" as string]: String(scale),
+        }}
+        onClick={() => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            return;
+          }
+          onSelect?.(null);
+        }}
       >
+        <div
+          className="dc-deck-stage"
+          ref={stageRef}
+          style={{ width: stage.width, height: stage.height, transform: `scale(${scale})` }}
+          role="presentation"
+        >
         {page.elements.map((element) => {
           const resolved = resolveFrame(element, deck);
           const frame = preview?.elementId === element.id ? preview.frame : resolved;
@@ -368,13 +460,12 @@ export function DeckPageCanvas({
               key={element.id}
               className={className}
               style={style}
+              data-element-id={element.id}
               role={readOnly ? undefined : "button"}
               tabIndex={readOnly ? undefined : 0}
               aria-label={readOnly ? undefined : `选中${element.origin}`}
               onPointerDown={(event) => beginDrag(event, element, "move")}
-              onPointerMove={moveDrag}
-              onPointerUp={endDrag}
-              onPointerCancel={endDrag}
+              onKeyDown={(event) => nudge(event, element)}
               onClick={(event) => {
                 event.stopPropagation();
                 onSelect?.(element.id);
@@ -394,8 +485,6 @@ export function DeckPageCanvas({
                   className="dc-deck-handle"
                   role="presentation"
                   onPointerDown={(event) => beginDrag(event, element, "resize")}
-                  onPointerMove={moveDrag}
-                  onPointerUp={endDrag}
                 />
               )}
             </div>
@@ -407,6 +496,7 @@ export function DeckPageCanvas({
         {guides.y !== null && (
           <span className="dc-deck-guide is-horizontal" style={{ top: guides.y / EMU_PER_CSS_PX }} />
         )}
+        </div>
       </div>
       {index !== undefined && (
         <p className="dc-deck-stage-caption">第 {index + 1} 页{page.title ? ` · ${page.title}` : ""}</p>

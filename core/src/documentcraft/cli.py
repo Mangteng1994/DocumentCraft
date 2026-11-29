@@ -24,6 +24,8 @@ EDITOR_COMMANDS = {
     "deck-render",
     "deck-export",
     "deck-fill",
+    "deck-image",
+    "deck-image-probe",
 }
 
 
@@ -124,6 +126,9 @@ def _build_parser() -> argparse.ArgumentParser:
     export.add_argument("--output", required=True, type=Path, help="新建 PPTX 文件")
     # 版位补全：提示词与清洗都在 docflow 一侧，参数从标准输入读取。
     commands.add_parser("deck-fill", help="按版位说明请求 AI 补全整册草稿里的一页")
+    # 版位配图：提示词在本机拼，只把画面要求发给生图接口。
+    commands.add_parser("deck-image", help="为一个版位生成配图并保存到草稿目录")
+    commands.add_parser("deck-image-probe", help="探测当前端点是否提供生图接口")
     return parser
 
 
@@ -164,6 +169,14 @@ def _run_editor_command(args: argparse.Namespace) -> dict:
         from .deck_fill import fill_page_slots
 
         return fill_page_slots(editor_api.ai_settings(), _read_payload())
+    if args.command == "deck-image":
+        from .ai_image import generate_slot_image
+
+        return generate_slot_image(editor_api.ai_settings(), _read_payload(), _print_json)
+    if args.command == "deck-image-probe":
+        from .ai_image import probe_image_route
+
+        return probe_image_route(editor_api.ai_settings())
     if args.command == "chat":
         return editor_api.chat_stream(_read_payload(), _print_json)
     if args.command == "compress":

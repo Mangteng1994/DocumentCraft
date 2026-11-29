@@ -3,7 +3,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { makeAssetReference } from "./deckDraft";
 import { pageSize, sourceElementFromAsset, type DeckSourceElement } from "./deckModel";
 import { DeckSlideView } from "./DeckSlideView";
-import { loadSlideShared, type SlideSource } from "./deckSource";
+import { DECK_ASSET_LABELS, loadSlideShared, type SlideSource } from "./deckSource";
 import { scanDeck, type DeckPageSummary } from "./deckScan";
 import { useDeckStore } from "./deckStore";
 import type { SlideAssetChoice } from "./useDeckSourcePicker";
@@ -11,6 +11,12 @@ import "./deck.css";
 
 interface DeckSourceDialogProps {
   onClose: () => void;
+}
+
+/** 这一页可取的素材数量：文字、图片、视频、表格、图表、组合都算。 */
+function pageObjectCount(page: DeckPageSummary): number {
+  return page.counts.text + page.counts.image + page.counts.video
+    + page.counts.table + page.counts.chart + page.counts.group;
 }
 
 interface Preview {
@@ -140,7 +146,7 @@ export function DeckSourceDialog({ onClose }: DeckSourceDialogProps) {
   };
 
   return (
-    <div className="dc-deck-book" role="dialog" aria-label="从旧稿加入素材">
+    <div className="dc-deck-source" role="dialog" aria-label="从旧稿加入素材">
       <div className="dc-deck-workbench-bar">
         <span className="dc-deck-workbench-title">从旧稿加入素材</span>
         <span className="dc-deck-workbench-path">
@@ -151,68 +157,87 @@ export function DeckSourceDialog({ onClose }: DeckSourceDialogProps) {
           关闭
         </button>
       </div>
-      <div className="dc-deck-book-pages">
-        <div className="dc-preview-actions">
-          <button
-            type="button"
-            className="dc-button is-primary"
-            onClick={() => void chooseDeck()}
-            disabled={busy}
-          >
-            {deckPath ? "换一份旧稿" : "选择旧稿 PPTX"}
-          </button>
-          <button
-            type="button"
-            className="dc-button"
-            onClick={() => addToDeck("active")}
-            disabled={busy || picked.length === 0}
-          >
-            原位加入当前页
-          </button>
-          <button
-            type="button"
-            className="dc-button"
-            onClick={() => addToDeck("new")}
-            disabled={busy || picked.length === 0}
-          >
-            原位加入新页
-          </button>
-        </div>
-        {notice && <p className="dc-status-line">{notice}</p>}
-        {error && <p className="dc-status-line is-error">{error}</p>}
-        {pages.length > 0 && (
-          <ul className="dc-search-matches" aria-label="旧稿页">
-            {pages.map((page) => (
-              <li key={page.slide_id}>
-                <button
-                  type="button"
-                  className="dc-search-match"
-                  aria-pressed={page.slide_id === pageId}
-                  onClick={() => setPageId(page.slide_id)}
-                >
-                  <span className="dc-search-snippet">
-                    第 {page.number} 页{page.title ? ` · ${page.title}` : ""}
-                  </span>
-                  <span className="dc-preview-tag">
-                    {page.counts.text + page.counts.image + page.counts.table + page.counts.chart > 0
-                      ? `${page.counts.text + page.counts.image + page.counts.table + page.counts.chart} 个对象`
-                      : "没有可取对象"}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {busy && <p className="dc-status-line">正在读这一页…</p>}
-        {preview && (
-          <DeckSlideView
-            pageTitle={pages.find((item) => item.slide_id === preview.source.slide_id)?.title ?? ""}
-            png={preview.png}
-            choices={choices}
-            onToggle={toggle}
-          />
-        )}
-      </div>
-    </div>
+      <div className="dc-deck-source-body">
+        <aside className="dc-deck-source-pages" aria-label="旧稿页">
+          {pages.length === 0 ? (
+            <p className="dc-deck-hint">选一份旧稿，这里会列出它的每一页。</p>
+          ) : (
+            <ul className="dc-deck-source-page-list">
+              {pages.map((page) => (
+                <li key={page.slide_id}>
+                  <button
+                    type="button"
+                    className={`dc-deck-source-page${page.slide_id === pageId ? " is-active" : ""}`}
+                    aria-pressed={page.slide_id === pageId}
+                    onClick={() => setPageId(page.slide_id)}
+                  >
+                    <span className="dc-deck-source-page-number">第 {page.number} 页</span>
+                    <span className="dc-deck-source-page-title">{page.title || "没有标题"}</span>
+                    <span className="dc-deck-source-page-count">{pageObjectCount(page)} 个对象</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </aside>
+        <section className="dc-deck-source-main">
+          <div className="dc-preview-actions">
+            <button
+              type="button"
+              className="dc-button is-primary"
+              onClick={() => void chooseDeck()}
+              disabled={busy}
+            >
+              {deckPath ? "换一份旧稿" : "选择旧稿 PPTX"}
+            </button>
+            <button
+              type="button"
+              className="dc-button"
+              onClick={() => addToDeck("active")}
+              disabled={busy || picked.length === 0}
+            >
+              原位加入当前页
+            </button>
+            <button
+              type="button"
+              className="dc-button"
+              onClick={() => addToDeck("new")}
+              disabled={busy || picked.length === 0}
+            >
+              原位加入新页
+            </button>
+          </div>
+          {notice && <p className="dc-status-line">{notice}</p>}
+          {error && <p className="dc-status-line is-error">{error}</p>}
+          {busy && <p className="dc-status-line">正在读这一页…</p>}
+          {preview && (
+            <div className="dc-deck-source-preview">
+              <DeckSlideView
+                pageTitle={pages.find((item) => item.slide_id === preview.source.slide_id)?.title ?? ""}
+                png={preview.png}
+                choices={choices}
+                onToggle={toggle}
+              />
+            </div>
+          )}
+          {preview && (
+            <ul className="dc-deck-source-assets" aria-label="这页的对象">
+              {choices.map(({ asset, selected }) => (
+                <li key={asset.shape_id}>
+                  <label className="dc-deck-source-asset">
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={() => toggle(asset.shape_id)}
+                    />
+                    <span className="dc-deck-source-asset-name">{asset.name || DECK_ASSET_LABELS[asset.kind]}</span>
+                    <span className="dc-deck-source-asset-kind">{DECK_ASSET_LABELS[asset.kind]}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>    </div>
   );
 }

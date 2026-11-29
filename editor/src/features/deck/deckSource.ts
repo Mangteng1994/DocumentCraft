@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { docflowStream, errorText } from "../../backend";
 import { readCachedSlide, writeCachedSlide, type CachedSlide } from "./deckCache";
 
-export type DeckAssetKind = "image" | "chart" | "table" | "group" | "text";
+export type DeckAssetKind = "image" | "video" | "chart" | "table" | "group" | "text";
 
 export const DECK_ASSET_LABELS: Record<DeckAssetKind, string> = {
   image: "图片",
+  video: "视频",
   chart: "图表",
   table: "表格",
   group: "组合",

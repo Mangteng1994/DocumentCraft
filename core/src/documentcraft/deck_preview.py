@@ -31,7 +31,7 @@ RELATIONSHIP_NAMESPACES = {
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "http://purl.oclc.org/ooxml/officeDocument/relationships",
 }
-SHAPE_LABELS = {"image": "图片", "chart": "图表", "table": "表格", "group": "组合", "text": "文字"}
+SHAPE_LABELS = {"image": "图片", "video": "视频", "chart": "图表", "table": "表格", "group": "组合", "text": "文字"}
 
 
 def _read_xml(package: zipfile.ZipFile, name: str) -> ET.Element:
@@ -138,10 +138,10 @@ def _shape_kind(shape: ET.Element) -> tuple[str, str] | None:
     if tag == "sp" and _shape_text(shape):
         return "text", "nvSpPr"
     if tag == "pic":
-        # 视频也以图片形状存放封面，在此保留给视频复用流程。
+        # 视频与音频同样以图片形状存放封面，按封面判定种类就能原位复用到新页。
         media_tags = {"videoFile", "audioFile", "media", "quickTimeFile"}
         if any(node.tag.rsplit("}", 1)[-1] in media_tags for node in shape.iter()):
-            return None
+            return "video", "nvPicPr"
         return "image", "nvPicPr"
     if tag == "grpSp":
         return "group", "nvGrpSpPr"

@@ -20,6 +20,8 @@ export function AIConnectionSettings() {
   const [endpoint, setEndpoint] = useState("");
   const [model, setModel] = useState("");
   const [keyDraft, setKeyDraft] = useState("");
+  const [imageModel, setImageModel] = useState("");
+  const [imageSize, setImageSize] = useState("");
   const [models, setModels] = useState<ChatGPTModel[]>([]);
   const [chatgptModel, setChatgptModel] = useState("");
   const [effort, setEffort] = useState("");
@@ -68,6 +70,8 @@ export function AIConnectionSettings() {
         setModel(loaded.model);
         setChatgptModel(loaded.chatgpt_model);
         setEffort(loaded.chatgpt_effort);
+        setImageModel(loaded.image_model);
+        setImageSize(loaded.image_size);
       })
       .catch((error) => report(errorText(error), "error"));
     return () => {
@@ -133,6 +137,9 @@ export function AIConnectionSettings() {
         model,
         chatgpt_model: chatgptModel,
         chatgpt_effort: effortChoices.includes(effort) ? effort : "",
+        image_model: imageModel,
+        image_size: imageSize,
+        image_quality: "",
       };
       if (apiKey !== undefined) {
         payload.api_key = apiKey;
@@ -171,6 +178,24 @@ export function AIConnectionSettings() {
           </Field>
           <Field label="模型">
             <input className="dc-input" value={model} onChange={(event) => setModel(event.target.value)} />
+          </Field>
+          <Field
+            label="生图模型"
+            hint="整册版位里的「AI 生成图片」用它。留空按 gpt-image-1 请求；端点须提供 /images/generations。"
+          >
+            <input
+              className="dc-input"
+              value={imageModel}
+              placeholder="gpt-image-1"
+              onChange={(event) => setImageModel(event.target.value)}
+            />
+          </Field>
+          <Field label="生图尺寸">
+            <select className="dc-input" value={imageSize} onChange={(event) => setImageSize(event.target.value)}>
+              <option value="">1024×1024</option>
+              <option value="1536x1024">1536×1024（横向）</option>
+              <option value="1024x1536">1024×1536（竖向）</option>
+            </select>
           </Field>
           <Field
             label="API Key"

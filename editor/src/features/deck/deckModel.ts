@@ -116,6 +116,8 @@ export interface DeckAiImage {
   pixelWidth: number;
   pixelHeight: number;
   fit: "contain" | "cover";
+  /** 图片来自用户挑选，还是 AI 生成。 */
+  origin?: "user" | "generated";
 }
 
 export interface DeckAiContent {
@@ -434,8 +436,46 @@ export function elementLabel(element: DeckElement): string {
 }
 
 /** 校验整册结构，返回给人看的问题清单；空数组表示通过。 */
-export function validateDeck(deck: DeckDocument): string[] {
+/** 校验结果分两类：errors 挡住打开，warnings 只提示。 */
+export interface DeckProblems {
+  errors: string[];
+  warnings: string[];
+}
+
+/** 元素至少要留在页内的最小可见量（CSS px）。 */
+export const MIN_VISIBLE_CSS_PX = 24;
+
+/** 最小可见量的 EMU 表达：取边长的 10% 与 24 CSS px 中较小者。 */
+export function visibleLimit(length: number): number {
+  return Math.min(Math.round(length * 0.1), MIN_VISIBLE_CSS_PX * EMU_PER_CSS_PX);
+}
+
+/**
+ * 把矩形限制在「至少露出一部分」的范围内。
+ *
+ * 旧稿里本来就有伸出页边的对象（出血），原位复用要保留原样，所以这里不把坐标
+ * 夹到页内，只保证元素不会整块跑到页外找不到。宽或高等于页面时也能自由移动。
+ */
+export function limitFrame(frame: DeckFrame, size: SlideSize): DeckFrame {
+  const limitX = visibleLimit(size.cx);
+  const limitY = visibleLimit(size.cy);
+  return {
+    x: Math.max(limitX - frame.cx, Math.min(frame.x, size.cx - limitX)),
+    y: Math.max(limitY - frame.cy, Math.min(frame.y, size.cy - limitY)),
+    cx: frame.cx,
+    cy: frame.cy,
+    rot: frame.rot,
+  };
+}
+
+/** 元素是否整块落在页面之外（与页面没有交集）。 */
+export function outsidePage(frame: DeckFrame, size: SlideSize): boolean {
+  return frame.x + frame.cx <= 0 || frame.y + frame.cy <= 0 || frame.x >= size.cx || frame.y >= size.cy;
+}
+
+export function validateDeck(deck: DeckDocument): DeckProblems {
   const problems: string[] = [];
+  const warnings: string[] = [];
   if (deck.format !== DECK_FORMAT) {
     problems.push("文件不是 DocumentCraft 整册草稿。");
   }
@@ -463,14 +503,13 @@ export function validateDeck(deck: DeckDocument): string[] {
       if (element.frame.cx <= 0 || element.frame.cy <= 0) {
         problems.push(`第 ${index + 1} 页的「${elementLabel(element)}」宽高必须大于 0。`);
       }
-      if (element.frame.x < 0 || element.frame.y < 0
-        || element.frame.x + element.frame.cx > size.cx
-        || element.frame.y + element.frame.cy > size.cy) {
-        problems.push(`第 ${index + 1} 页的「${elementLabel(element)}」超出页面范围。`);
+      // 伸出页边是允许的（旧稿里本来就有出血对象）；只有整块跑到页外才提示。
+      if (outsidePage(element.frame, size)) {
+        warnings.push(`第 ${index + 1} 页的「${elementLabel(element)}」完全在页面之外。`);
       }
     }
   }
-  return problems;
+  return { errors: problems, warnings };
 }
 
 /** 把 JSON 文本读成整册；格式或版本不认识时抛出可直接展示的错误。 */
@@ -497,10 +536,28 @@ export function parseDeck(text: string): DeckDocument {
   }
   const migrated = migrateDeck(candidate as DeckDocument, version);
   const problems = validateDeck(migrated);
-  if (problems.length > 0) {
-    throw new Error(problems[0]);
+  if (problems.errors.length > 0) {
+    throw new Error(problems.errors[0]);
   }
+  pullOutsideFrames(migrated);
   return migrated;
+}
+
+/**
+ * 把整块跑到页外的元素拉回页内。
+ *
+ * 早前版本允许元素随意越界，打开这类文件时静默拉回，避免元素消失在画布外；
+ * 只动坐标，不改宽高，所以出血对象的位置关系不受影响。
+ */
+function pullOutsideFrames(deck: DeckDocument): void {
+  const size = pageSize(deck);
+  for (const page of deck.pages) {
+    for (const element of page.elements) {
+      if (element.frame && outsidePage(element.frame, size)) {
+        element.frame = limitFrame(element.frame, size);
+      }
+    }
+  }
 }
 
 /**
@@ -549,6 +606,17 @@ export function serializeDeck(deck: DeckDocument): string {
 }
 
 /** 把旧版单页草稿（localStorage）转成整册的一页，保留原素材顺序。 */
+/** 旧版草稿正文的默认矩形：占页面中上部，左右留 6% 边。 */
+function legacyBodyFrame(size: SlideSize): DeckFrame {
+  return {
+    x: Math.round(size.cx * 0.06),
+    y: Math.round(size.cy * 0.26),
+    cx: Math.round(size.cx * 0.66),
+    cy: Math.round(size.cy * 0.3),
+    rot: 0,
+  };
+}
+
 export function deckFromLegacyDraft(draft: DeckDraft, size: SlideSize = DEFAULT_SLIDE_SIZE): DeckDocument {
   const page = createDeckPage(draft.title);
   page.elements = draft.assets.map((asset) => ({
@@ -574,7 +642,8 @@ export function deckFromLegacyDraft(draft: DeckDraft, size: SlideSize = DEFAULT_
     },
   }));
   if (draft.markdown.trim()) {
-    page.elements.push(createTextElement(null, "body", draft.markdown));
+    // 旧版草稿的正文没有矩形，导入时落到正文带，否则它在画布上拖不动。
+    page.elements.push(createTextElement(legacyBodyFrame(size), "body", draft.markdown));
   }
   const deck = createDeck(draft.title || "新汇报");
   deck.pages = [page];
