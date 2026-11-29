@@ -567,3 +567,12 @@
   color: var(--dc-color-ink-muted);
   font-size: var(--dc-font-size-sm);
 }
+
+/* 导出结果后的提示条目：整册里还没填写的页会在这里列出。 */
+.dc-deck-warnings {
+  margin: var(--dc-space-xs) 0 0;
+  padding-left: var(--dc-space-lg);
+  color: var(--dc-color-ink-muted);
+  font-size: var(--dc-font-size-sm);
+  line-height: var(--dc-line-height-ui);
+}

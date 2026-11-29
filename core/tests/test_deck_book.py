@@ -2,7 +2,7 @@
 
 import unittest
 
-from documentcraft.deck_book import _ai_text, _book_pages, _points, _slide_size
+from documentcraft.deck_book import _ai_text, _book_pages, _page_is_visible, _points, _slide_size
 from documentcraft.templates import ConversionError
 
 
@@ -108,6 +108,34 @@ class AiTextTest(unittest.TestCase):
     def test_unknown_kind_is_empty(self):
         text, _, _ = _ai_text({"kind": "callout", "content": {}})
         self.assertEqual(text, "")
+
+
+class PageVisibilityTest(unittest.TestCase):
+    """没写完的页导出成空白页，不该被当成导出失败。"""
+
+    def test_empty_text_box_is_not_visible(self):
+        pages = _book_pages(deck([{
+            "elements": [{"origin": "text", "role": "title", "markdown": "  "}],
+        }]))
+        self.assertFalse(_page_is_visible(pages[0]))
+
+    def test_text_with_content_is_visible(self):
+        pages = _book_pages(deck([{
+            "elements": [{"origin": "text", "role": "title", "markdown": "标题"}],
+        }]))
+        self.assertTrue(_page_is_visible(pages[0]))
+
+    def test_source_element_is_always_visible(self):
+        pages = _book_pages(deck([{
+            "elements": [{"origin": "source", "source": {"path": "a.pptx"}}],
+        }]))
+        self.assertTrue(_page_is_visible(pages[0]))
+
+    def test_unfilled_slot_alone_is_not_visible(self):
+        pages = _book_pages(deck([{
+            "elements": [{"origin": "slot", "instruction": "写三句话"}],
+        }]))
+        self.assertFalse(_page_is_visible(pages[0]))
 
 
 if __name__ == "__main__":

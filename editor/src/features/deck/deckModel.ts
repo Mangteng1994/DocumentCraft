@@ -218,9 +218,23 @@ export function inplaceFrame(source: DeckSourceFrame, target: SlideSize): DeckFr
 }
 
 /** 页面尺寸变化时整体等比换算一个元素矩形。 */
+/**
+ * 页面尺寸变化时换算已落位的元素：坐标与宽高按两轴各自的比例伸缩。
+ *
+ * 这里不能复用 `inplaceFrame` 的等比留边算法。留边会把元素从页边推开一段
+ * 偏移，换回原尺寸时这段偏移不会消失，元素会越换越偏；按轴伸缩则是可逆的，
+ * 与演示软件「缩放以适应新的页面尺寸」的行为一致。
+ */
 export function refitFrame(frame: DeckFrame, from: SlideSize, to: SlideSize): DeckFrame {
-  const source: DeckSourceFrame = { ...frame, slideCx: from.cx, slideCy: from.cy };
-  return inplaceFrame(source, to);
+  const scaleX = to.cx / from.cx;
+  const scaleY = to.cy / from.cy;
+  return {
+    x: Math.round(frame.x * scaleX),
+    y: Math.round(frame.y * scaleY),
+    cx: Math.max(1, Math.round(frame.cx * scaleX)),
+    cy: Math.max(1, Math.round(frame.cy * scaleY)),
+    rot: frame.rot,
+  };
 }
 
 /** 把矩形夹在页面内，拖动和缩放后保证元素不会跑到页外。 */

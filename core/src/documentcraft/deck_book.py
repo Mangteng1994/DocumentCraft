@@ -379,6 +379,8 @@ def _build_book(
         for page in pages:
             emit({"status": "progress", "stage": "page", "done": page.index, "total": len(pages)})
             slide = _add_page(document)
+            if not _page_is_visible(page):
+                warnings.append(f"第 {page.index + 1} 页还没有内容，导出为空白页。")
             for element in page.elements:
                 origin = element.get("origin")
                 if origin == "source":
@@ -399,6 +401,26 @@ def _build_book(
             document.Close()
 
 
+def _page_is_visible(page: BookPage) -> bool:
+    """判断这一页在导出文件里是否应该留下可见对象。
+
+    草稿里允许存在「只有空文字框或没填写的 AI 版位」的页，这种页导出后就是
+    一张空白页。若把这种页也当成缺内容，会让用户因为没写完就完全没法导出。
+    """
+    for element in page.elements:
+        origin = element.get("origin")
+        if origin == "source":
+            return True
+        if origin == "text":
+            if str(element.get("markdown") or "").strip():
+                return True
+        elif origin == "ai":
+            text, _bold, _size = _ai_text(element)
+            if text.strip():
+                return True
+    return False
+
+
 def _check_book(staged: Path, pages: list[BookPage]) -> None:
     """保存后核对页数与每页是否仍有内容，避免交出空壳文件。"""
     with zipfile.ZipFile(staged) as package:
@@ -410,7 +432,7 @@ def _check_book(staged: Path, pages: list[BookPage]) -> None:
         if not any(entry.get("Type", "").endswith("/officeDocument") for entry in relations):
             raise ConversionError("导出文件缺少演示文稿主关系。")
         for index, page in enumerate(pages, start=1):
-            if not page.elements:
+            if not _page_is_visible(page):
                 continue
             part = f"ppt/slides/slide{index}.xml"
             try:
@@ -423,7 +445,7 @@ def _check_book(staged: Path, pages: list[BookPage]) -> None:
             # 图片是 pic，表格和图表是 graphicFrame，组合是 grpSp，都要算作内容。
             shapes = (tree.findall("./{*}sp") + tree.findall("./{*}pic")
                       + tree.findall("./{*}graphicFrame") + tree.findall("./{*}grpSp"))
-            if page.elements and not shapes:
+            if not shapes:
                 raise ConversionError(f"第 {index} 页的对象没有写进导出文件。")
 
 

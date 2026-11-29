@@ -41,7 +41,7 @@ interface DeckStore {
   addElement: (pageId: string, element: DeckElement) => void;
   updateElement: (pageId: string, elementId: string, patch: Partial<DeckElement>) => void;
   removeElement: (pageId: string, elementId: string) => void;
-  /** 页面尺寸变化时按等比留边整体换算所有带 frame 的元素。 */
+  /** 页面尺寸变化时按两轴比例整体换算所有已落位的元素。 */
   resizePages: (size: SlideSize) => void;
 }
 

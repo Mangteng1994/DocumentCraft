@@ -16,6 +16,9 @@ const MAX_ENTRIES_PER_DIR: usize = 2000;
 /// 目录树最大深度。
 const MAX_DEPTH: usize = 16;
 const MARKDOWN_EXTENSIONS: [&str; 2] = ["md", "markdown"];
+/// 组汇报整册草稿的扩展名。它同样是工作区里可直接编辑的文本文件，
+/// 但走的是整册工作台，不是 Markdown 编辑器，所以单独判定。
+const DECK_EXTENSION: &str = "dcdeck";
 
 /// 一次性读取整棵目录树的预算：条目数和时间任一用完就放弃，改用按需加载。
 /// 本地的普通工作区远低于这个预算，行为不变；网络共享上的大文件夹会超出。
@@ -79,6 +82,19 @@ fn is_markdown(path: &Path) -> bool {
         }
         None => false,
     }
+}
+
+fn is_deck(path: &Path) -> bool {
+    let extension = path.extension().and_then(|value| value.to_str());
+    match extension {
+        Some(value) => value.eq_ignore_ascii_case(DECK_EXTENSION),
+        None => false,
+    }
+}
+
+/// 工作区里值得显示的文本文件：Markdown 与整册草稿。
+fn is_text_document(path: &Path) -> bool {
+    is_markdown(path) || is_deck(path)
 }
 
 /// 与 Python 端 `_ordinary_path` 一致：跳过符号链接和 Windows 目录联接，避免越出工作区。
@@ -160,7 +176,7 @@ fn read_level(path: &Path, show_all: bool) -> Result<TreeNode, String> {
             let mut directory = TreeNode::directory(&entry_path);
             directory.modified = modified_millis(&metadata);
             directories.push(directory);
-        } else if show_all || is_markdown(&entry_path) {
+        } else if show_all || is_text_document(&entry_path) {
             files.push(TreeNode::file(entry_name, &entry_path, modified_millis(&metadata)));
         }
     }
@@ -214,7 +230,7 @@ fn read_dir_node(path: &Path, depth: usize, show_all: bool, budget: &mut Budget)
             } else if budget.exceeded {
                 return None;
             }
-        } else if show_all || is_markdown(&entry_path) {
+        } else if show_all || is_text_document(&entry_path) {
             files.push(TreeNode::file(entry_name, &entry_path, modified_millis(&metadata)));
         }
     }
@@ -274,8 +290,8 @@ pub fn read_text(path: String) -> Result<String, String> {
 #[tauri::command]
 pub fn write_text(path: String, content: String) -> Result<(), String> {
     let target = PathBuf::from(&path);
-    if !is_markdown(&target) {
-        return Err("只能保存 Markdown 文件。".to_string());
+    if !is_text_document(&target) {
+        return Err("只能保存 Markdown 或整册草稿文件。".to_string());
     }
     if let Ok(metadata) = fs::symlink_metadata(&target) {
         if !is_ordinary(&metadata) {

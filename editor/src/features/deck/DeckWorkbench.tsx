@@ -11,6 +11,7 @@ import { DECK_EXTENSION, isDeckPath } from "./deckFile";
 import {
   DEFAULT_SLIDE_SIZE,
   EMU_PER_CSS_PX,
+  clampFrame,
   createSlotElement,
   createTextElement,
   deckFromLegacyDraft,
@@ -49,17 +50,46 @@ const SLOT_KINDS: Array<{ value: DeckAiKind; label: string }> = [
   { value: "callout", label: "提示框" },
 ];
 
-/** 元素默认落位：页面中部一个居中的矩形，方便直接拖动。 */
-function defaultFrame(size: SlideSize, widthRatio = 0.6, heightRatio = 0.24): DeckFrame {
-  const cx = Math.round(size.cx * widthRatio);
-  const cy = Math.round(size.cy * heightRatio);
-  return {
-    x: Math.round((size.cx - cx) / 2),
-    y: Math.round((size.cy - cy) / 2),
-    cx,
-    cy,
-    rot: 0,
-  };
+type PlaceBand = { top: number; height: number; width: number };
+
+/**
+ * 各类新元素的默认竖向带：标题在上、正文居中偏上、AI 版位在下、署名最下。
+ * 这些比例只决定「刚加进来时的落点」，用户随后可以随意拖到任意位置。
+ */
+const PLACE_BANDS: Record<DeckTextElement["role"] | "slot", PlaceBand> = {
+  title: { top: 0.06, height: 0.14, width: 0.72 },
+  body: { top: 0.26, height: 0.24, width: 0.66 },
+  caption: { top: 0.82, height: 0.1, width: 0.56 },
+  slot: { top: 0.56, height: 0.22, width: 0.6 },
+};
+
+const PLACE_STEP = 0.06;
+const PLACE_ATTEMPTS = 6;
+
+function overlaps(left: DeckFrame, right: DeckFrame): boolean {
+  const horizontal = left.x < right.x + right.cx && right.x < left.x + left.cx;
+  const vertical = left.y < right.y + right.cy && right.y < left.y + left.cy;
+  return horizontal && vertical;
+}
+
+/**
+ * 新元素的默认落位：按内容类型取一条竖向带，撞上已有元素就往下挪一档，
+ * 避免连续点三次「加标题 / 加正文 / 加 AI 版位」时三个框叠在一起。
+ */
+function defaultFrame(size: SlideSize, band: PlaceBand, occupied: readonly DeckFrame[] = []): DeckFrame {
+  const cx = Math.round(size.cx * band.width);
+  const cy = Math.round(size.cy * band.height);
+  const x = Math.round((size.cx - cx) / 2);
+  let top = band.top;
+  for (let attempt = 0; attempt < PLACE_ATTEMPTS; attempt += 1) {
+    const candidate: DeckFrame = { x, y: Math.round(size.cy * top), cx, cy, rot: 0 };
+    const taken = occupied.some((frame) => overlaps(candidate, frame));
+    if (!taken) {
+      return clampFrame(candidate, size);
+    }
+    top += PLACE_STEP;
+  }
+  return clampFrame({ x, y: Math.round(size.cy * top), cx, cy, rot: 0 }, size);
 }
 
 const AI_STATUS_LABELS: Record<DeckPage["ai"]["status"], string> = {
@@ -163,12 +193,17 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
     }
   };
 
+  const occupiedFrames = (target: DeckPage) =>
+    target.elements
+      .map((item) => item.frame)
+      .filter((frame): frame is DeckFrame => frame !== null);
+
   const addText = (role: DeckTextElement["role"]) => {
     if (!page) {
       return;
     }
-    const ratio = role === "title" ? [0.7, 0.14] : [0.6, 0.24];
-    const element = createTextElement(defaultFrame(size, ratio[0], ratio[1]), role, "");
+    const frame = defaultFrame(size, PLACE_BANDS[role], occupiedFrames(page));
+    const element = createTextElement(frame, role, "");
     useDeckStore.getState().addElement(page.id, element);
     setSelectedId(element.id);
   };
@@ -177,7 +212,8 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
     if (!page) {
       return;
     }
-    const element = createSlotElement(defaultFrame(size, 0.5, 0.3));
+    const frame = defaultFrame(size, PLACE_BANDS.slot, occupiedFrames(page));
+    const element = createSlotElement(frame);
     useDeckStore.getState().addElement(page.id, element);
     setSelectedId(element.id);
   };
@@ -481,6 +517,13 @@ export function DeckWorkbench({ workspace, onClose, onOpenLegacy }: DeckWorkbenc
               <button type="button" className="dc-link-button" onClick={() => void bookExport.showOutput()}>
                 打开所在文件夹
               </button>
+              {bookExport.result.warnings.length > 0 && (
+                <ul className="dc-deck-warnings">
+                  {bookExport.result.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           {bookExport.error && <div role="alert"><StatusLine text={bookExport.error} tone="error" /></div>}
