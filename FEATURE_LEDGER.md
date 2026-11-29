@@ -81,6 +81,9 @@
 | DC-084 | Markdown 转 Word 表格所有框线 | 样式模板与完整模板模式导出的 Markdown 表格均显示全部外框及内部横竖线，采用黑色 0.5 磅单实线；覆盖生成表格及单元格的无边框设置，完整模板原有表格保持原样 | 已实现并打包 0.4.5，未测试（用户未要求） · Must；`core/src/documentcraft/templates.py` 的 `apply_generated_table_borders`，在 `apply_template_styles` 中对生成内容统一处理；表格级和单元格级显式边框覆盖无框线，保存分支同步生效 |
 | DC-085 | 图片重命名并保持工作区引用 | 点击图片后的路径浮窗提供重命名，保留图片扩展名，重名与非法名称拒绝；实际修改 assets 内图片文件名，并同步整个工作区 Markdown 中的行内与引用式图片地址，以及已打开页签中的引用；保留其他未保存修改；涉及回写的文件发生外部变更时中止；写入失败时恢复并报告恢复异常；界面设计值统一引用设计令牌 | 已实现并打包 0.4.5，未测试（用户未要求） · Must；`editor/src/editor/ImagePathPopover.tsx`、`imageReferences.ts`、`documentActions.ts`、`src-tauri/src/image_rename.rs`；支持行内图片、引用定义及链接的局部改写，保留其他原文；更新页签现场并保留未保存修改，撤销/重做时纠正旧地址；同名拒绝覆盖，独占句柄核对原文，失败时恢复并列出恢复异常 |
 | DC-086 | 当前 Markdown 文档内搜索与定位 | 焦点在编辑区时 Ctrl+F 打开文档顶部搜索栏，按正文纯文本不区分大小写搜索；覆盖标题、段落、列表、表格、代码块及跨格式边界的文字；显示当前/总命中数，高亮并定位命中，Enter/F3 下一处、Shift+Enter/Shift+F3 上一处，首尾循环，Esc 或关闭按钮收起并返回编辑；定位被收拢章节时展开；切换页签后按当前文档更新，搜索不改内容或未保存状态；焦点在侧栏等区域时保留工作区搜索 | 已实现并打包 0.4.5，未测试（用户未要求） · Must；`editor/src/editor/documentSearch.ts`、`DocumentSearchBar.tsx`、`MarkdownEditor.tsx`、`extensions.ts`、`editor/src/settings/useHotkeys.ts`、`schema.ts`、`styles/tokens.css`、`app.css`；按编辑器文本位置搜索，跨加粗等格式匹配，选区定位触发章节展开；使用装饰而非修改正文，全部命中均可定位，同时高亮当前附近最多 2000 处以控制长文档 DOM 数量 |
+| DC-087 | 旧稿单页预览提速（单页迷你稿 + 缓存） | 搜索历史 PPTX 后预览某一页时，不再要求演示软件打开整份旧稿：先把目标页及其关系闭包（版式、母版、主题、媒体、图表、嵌入数据）复制成只含一页的迷你稿，再渲染该迷你稿；迷你稿按源文件路径与修订（修改时间:大小）缓存在应用数据目录，上限 256 MB，超限按最近使用淘汰；源稿变动、抽页失败或迷你稿渲染失败时自动回退整份打开；预览引擎可切回旧路径用于对比与回滚。不修改源文件，不向工作区写入任何内容 | 已实现并命令行实测，界面未接 · `core/src/documentcraft/deck_minideck.py`、`deck_preview.py` 的 `cached_minideck`/`_render_slide_via_minideck`/`preview_deck_slide(engine)`、`cli.py` 的 `deck-preview --engine`、`core/tests/test_deck_minideck.py`、`core/tools/compare_minideck_render.py`、`core/tools/measure_deck_preview.py`、`editor/src/features/deck/deckCache.ts`、`deckSource.ts`；实测见下方 2026-11-29 小节 |
+| DC-088 | 旧稿整册结构扫描 | 不启动演示软件即可读出一份 PPTX 的整册结构：页序、稳定页 ID、每页标题、正文摘要（每页最多 4000 字）与文字/图片/表格/图表/组合对象计数；缺部件的页记为空页而不中断整册扫描；返回源文件修订，供前端判断缓存是否失效 | 已实现并命令行实测 · `core/src/documentcraft/deck_scan.py`、`cli.py` 的 `deck-scan`、`core/tests/test_deck_scan.py`、`editor/src/features/deck/deckScan.ts` |
+| DC-089 | 旧稿整册页图批量导出 | 一个进程、一次打开稿件连续导出整册或指定页的页面图，逐页推送进度事件；只尝试自身创建的演示软件实例；源稿在导出期间变动则中止并报告；缺页在结果中列出 | 已实现并命令行实测 · `core/src/documentcraft/deck_render.py`、`cli.py` 的 `deck-render --slides --engine`、`editor/src/features/deck/deckScan.ts` 的 `renderDeckPages` |
 | DC-019 | 按页组汇报（Markdown 与历史 PPT 素材 → PPTX） | 搜索历史 PPTX，结果显示文件名、第 N 页、页标题及命中片段；按需预览当前页并点选素材，可将多份旧稿的图片、文字、表格或标明为图片的区域快照与新写的内容放入同一张单位模板页；也可整页沿用，或以旧页为底替换单个素材并沿用其位置；可调整页序，显示引用待确认与导出进度。引用保存来源文件、幻灯片 ID、形状 ID（适用时）和内容指纹，旧稿变动后复核，歧义交由用户确认。生成独立 PPTX，保护已有定稿；WPS 打开无需修复，新页文字与表格可编辑，备注进入演讲者备注区，旧页的背景、母版和复杂对象按所选复用方式验收 | Must · 单页导出已用真实单位模板在 WPS 实机验收；多页与整页复用开发中，详见下方 DC-019 交接记录 |
 
 ## Should
@@ -395,3 +398,15 @@ foreach ($step in 'save','reopen','style','full','skip','plain') {
 
 - 右键粘贴读取系统剪贴板的 HTML、纯文本或独立图片，纯文本继续按 Markdown 解析。Ctrl+V 的富文本片段缺少可用图片时，从原生剪贴板补读 HTML。两种入口识别 Office 图片标签，并将可读取的本地临时图片和内嵌图片保存到文档旁的 `assets/`，在原位置使用相对路径。
 - `npm run typecheck`、`cargo check --offline` 通过。未测试，未用真实 Word/WPS 剪贴板验收，未更新安装包。
+
+## 2026-11-29 旧稿 PPT 整册化（DC-087、DC-088、DC-089，Must）
+
+- 背景：搜索到历史 PPTX 后预览单页要等演示软件打开整份旧稿，195 MB 的样例稿每次 2～6 秒；且只能沿用一页内容，做不成整册。
+- 方案来源：交 cage cli 的 claude-opus-5-5 设计，产出 `local/deck-redesign/plan.md`（963 行，P0→P7 分阶段）。本条目对应其中 P1a 与 P1 的核心层部分。
+- 已实现：单页迷你稿（`deck_minideck.py`）、按修订失效的迷你稿缓存、`deck-preview --engine`、整册结构扫描 `deck-scan`、整册页图批量导出 `deck-render`；前端新增 `deckCache.ts`（页图 LRU，80 页）、`deckScan.ts`（扫描与批量导出），`deckSource.ts` 接入缓存。
+- 验收（命令行，WPS COM，本机）：
+  - 保真：195 MB 样例稿取 10 页（覆盖多组合、表格、多图、密集文字页），迷你稿导出与整份打开导出的 PNG SHA-256 逐字节相同；迷你稿体积 0.9–15.9 MB，装配 0.03–0.09 秒；`validate_minideck` 全部无问题。
+  - 提速：第 256、288、324 页端到端（含进程启动）旧引擎中位 2.19/2.45/2.19 秒，迷你稿 1.71/1.72/1.73 秒；整册结构扫描 30 页 0.47 秒（不启动演示软件）；6 页批量导出单进程合计 2.87 秒，产出与单页预览逐字节相同。
+  - 单元测试：`test_deck_minideck` 7 项、`test_deck_scan` 7 项通过。`test_conversion` 4 项失败（书签/超链接锚点既有问题）与 `test_media_compress` 导入失败（环境缺 numpy）与本次改动无关。
+- 未测试：前端界面（多页草稿、画布式排版、AI 补全、整册 HTML 预览尚未实现）；PowerPoint 引擎路径（本机只验证了 WPS）；非 Windows 平台。
+

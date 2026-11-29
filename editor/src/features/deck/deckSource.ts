@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { docflowStream, errorText } from "../../backend";
+import { readCachedSlide, writeCachedSlide } from "./deckCache";
 
 export type DeckAssetKind = "image" | "chart" | "table" | "group" | "text";
 
@@ -77,21 +78,34 @@ export function queueDeckOfficeJob<T>(task: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** 读取当前页的素材清单和原页图像，丢弃已切走页面的结果。 */
-export function useSlideSource(path: string, slideId: number, attempt: number): SlidePreviewState {
+/** 读取当前页的素材清单和原页图像，丢弃已切走页面的结果。
+
+    同一稿件同一修订的页会命中内存缓存，重看不再启动 sidecar；
+    重试（attempt 递增）一律绕过缓存，确保拿到最新结果。
+*/
+export function useSlideSource(path: string, slideId: number, attempt: number, revision = ""): SlidePreviewState {
   const [state, setState] = useState(INITIAL);
   useEffect(() => {
     let current = true;
+    const cached = attempt === 0 ? readCachedSlide(path, slideId, revision) : null;
+    if (cached) {
+      setState({ source: cached.source, png: cached.png, warning: cached.warning, error: "", loading: false });
+      return () => {
+        current = false;
+      };
+    }
     setState(INITIAL);
     const request = async () => {
       if (!current) {
         return;
       }
+      let assets: SlideSource | null = null;
       try {
         const args = ["deck-preview", "--source", path, "--slide-id", String(slideId)];
         const preview = docflowStream(args, (event) => {
           if (current && hasStatus(event, "assets")) {
-            setState((previous) => ({ ...previous, source: event as SlideSource }));
+            assets = event as SlideSource;
+            setState((previous) => ({ ...previous, source: assets }));
           }
         });
         const result = await preview.done;
@@ -100,6 +114,9 @@ export function useSlideSource(path: string, slideId: number, attempt: number): 
             throw new Error("无法识别旧页预览结果。");
           }
           const { png, warning } = result as SlideRender;
+          if (assets) {
+            writeCachedSlide(path, (assets as SlideSource).revision, slideId, { source: assets, png, warning });
+          }
           setState((previous) => ({ ...previous, png, warning, loading: false }));
         }
       } catch (reason) {
@@ -112,6 +129,6 @@ export function useSlideSource(path: string, slideId: number, attempt: number): 
     return () => {
       current = false;
     };
-  }, [path, slideId, attempt]);
+  }, [path, slideId, attempt, revision]);
   return state;
 }

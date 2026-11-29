@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 from typing import Any, Callable
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
@@ -21,6 +21,11 @@ from .templates import ConversionError
 
 MAX_XML_BYTES = 32 * 1024 * 1024
 PREVIEW_EDGE = 1280
+# 单页迷你稿缓存的体积上限；超出后按最久未用淘汰。
+MINIDECK_CACHE_BYTES = 256 * 1024 * 1024
+MINIDECK_CACHE_DIR = "deck-minideck"
+# 预览引擎：cached 先把目标页抽成单页迷你稿再导出，legacy 直接打开源稿（对比与回滚用）。
+CACHE_ENGINES = ("cached", "legacy")
 PRESENTATION = "ppt/presentation.xml"
 RELATIONSHIP_NAMESPACES = {
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
@@ -383,6 +388,78 @@ def _revision(source: Path) -> str:
     return f"{stat.st_mtime_ns}:{stat.st_size}"
 
 
+def _cache_root() -> Path:
+    """单页迷你稿的缓存根目录：优先本机应用缓存目录，回落到临时目录。"""
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME")
+    if base:
+        return Path(base) / "DocumentCraft" / MINIDECK_CACHE_DIR
+    return Path(gettempdir()) / "DocumentCraft" / MINIDECK_CACHE_DIR
+
+
+def _cache_name(source: Path, revision: str) -> str:
+    """缓存键取「稿件路径 + 修订」的哈希，源稿一改就换到新目录，无需逐条清理。"""
+    seed = f"{os.path.normcase(str(source))}|{revision}"
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+
+
+def _prune_cache(keep: Path | None = None) -> None:
+    """按最久未用的顺序清理迷你稿缓存，避免长期占满磁盘。
+
+    只处理本模块自己命名并放在缓存根目录下的文件；正在使用的文件通过 keep 排除。
+    """
+    root = _cache_root()
+    if not root.is_dir():
+        return
+    entries: list[tuple[float, int, Path]] = []
+    total = 0
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        total += stat.st_size
+        entries.append((stat.st_mtime, stat.st_size, path))
+    if total <= MINIDECK_CACHE_BYTES:
+        return
+    entries.sort()
+    for _, size, path in entries:
+        if total <= MINIDECK_CACHE_BYTES:
+            break
+        if keep is not None and path == keep:
+            continue
+        with suppress(OSError):
+            path.unlink()
+            total -= size
+
+
+def cached_minideck(source: Path, slide_id: int, revision: str) -> Path:
+    """返回这张幻灯片对应的单页稿件，必要时从源稿抽出来放进缓存后复用。
+
+    引擎打开 195 MB 级别的稿件只为导出一页时，冷启动要等整包解析和媒体加载。
+    把该页及其依赖复制成几百 KB 到十几 MB 的单页稿件再交给演示软件，
+    导出的图像与直接打开源稿完全一致（spike 中逐字节相同），而打开成本大幅下降。
+    缓存按修订隔离，所以源稿改动后自然失效，不依赖时间戳启发式。
+    """
+    directory = _cache_root() / _cache_name(source, revision)
+    target = directory / f"slide-{slide_id}.pptx"
+    if target.is_file():
+        with suppress(OSError):
+            os.utime(target, None)
+        return target
+    # 延迟导入：deck_minideck 复用本模块的读取工具，模块级互相导入会成环。
+    from .deck_minideck import build_minideck
+
+    directory.mkdir(parents=True, exist_ok=True)
+    # 先写带进程号的临时文件再原子替换：并发预览同一页时不会读到半成品。
+    partial = directory / f"slide-{slide_id}.{os.getpid()}.part"
+    build_minideck(source, slide_id, partial)
+    os.replace(partial, target)
+    _prune_cache(keep=target)
+    return target
+
+
 def find_office_slide(slides: Any, slide_id: int, number: int, com_error: type[Exception]) -> Any:
     """定位演示软件中的源页。WPS 可能用空对象表示按 ID 查找失败。"""
     try:
@@ -506,8 +583,40 @@ def _render_slide(source: Path, slide: dict) -> tuple[str | None, str]:
     return None, warning
 
 
-def preview_deck_slide(source: Path, slide_id: int, emit: Callable[[dict], None]) -> dict:
-    """先返回可选对象，再生成指定页的原图预览。始终保护源 PPTX。"""
+def _render_slide_via_minideck(source: Path, slide: dict, revision: str) -> tuple[str | None, str]:
+    """先抽出单页迷你稿再导出，抽页或导出失败时退回直接打开源稿。
+
+    抽页失败只影响速度，不应该让预览整体失败，因此这里一律回退。
+    缓存条目在导出失败后删除，避免下次继续命中坏文件。
+    """
+    try:
+        minideck = cached_minideck(source, slide["slide_id"], revision)
+    except Exception:
+        return _render_slide(source, slide)
+    image, warning = _render_slide(minideck, dict(slide, number=1))
+    if image:
+        return image, ""
+    with suppress(OSError):
+        minideck.unlink()
+    image, source_warning = _render_slide(source, slide)
+    if image:
+        return image, ""
+    return None, source_warning or warning
+
+
+def preview_deck_slide(
+    source: Path,
+    slide_id: int,
+    emit: Callable[[dict], None],
+    engine: str = "cached",
+) -> dict:
+    """先返回可选对象，再生成指定页的原图预览。始终保护源 PPTX。
+
+    engine 取 "cached" 时先用单页迷你稿再导出（默认），取 "legacy" 时直接打开源稿，
+    供性能对比与出问题时回滚。
+    """
+    if engine not in CACHE_ENGINES:
+        raise ConversionError("未知的预览引擎。")
     source = source.resolve(strict=True)
     if source.suffix.lower() != ".pptx" or not source.is_file():
         raise ConversionError("请选择 PPTX 文件。")
@@ -519,7 +628,10 @@ def preview_deck_slide(source: Path, slide_id: int, emit: Callable[[dict], None]
     if _revision(source) != revision:
         raise ConversionError("读取期间源稿已变动，请重新选择该页。")
     emit({"status": "assets", **slide, "revision": revision})
-    png, warning = _render_slide(source, slide)
+    if engine == "legacy":
+        png, warning = _render_slide(source, slide)
+    else:
+        png, warning = _render_slide_via_minideck(source, slide, revision)
     if _revision(source) != revision:
         raise ConversionError("生成预览期间源稿已变动，请重新选择该页。")
     return {"status": "ok", "png": png, "warning": warning}

@@ -11,7 +11,19 @@ from .converter import convert
 from .templates import ConversionError
 
 # sidecar 子命令始终输出 JSON。md-to-word 为兼容既有脚本，仅在 --json 时输出 JSON。
-EDITOR_COMMANDS = {"notes", "share", "illustrate", "assistant", "ai", "chat", "compress", "deck-preview", "deck-export"}
+EDITOR_COMMANDS = {
+    "notes",
+    "share",
+    "illustrate",
+    "assistant",
+    "ai",
+    "chat",
+    "compress",
+    "deck-preview",
+    "deck-scan",
+    "deck-render",
+    "deck-export",
+}
 
 
 def _read_payload() -> dict:
@@ -74,6 +86,24 @@ def _build_parser() -> argparse.ArgumentParser:
     preview = commands.add_parser("deck-preview", help="读取 PPTX 的指定页与可选素材")
     preview.add_argument("--source", required=True, type=Path, help="源 PPTX 文稿")
     preview.add_argument("--slide-id", required=True, type=int, help="幻灯片 ID")
+    preview.add_argument(
+        "--engine",
+        choices=("cached", "legacy"),
+        default="cached",
+        help="cached：先抽成单页迷你稿再导出（默认）；legacy：直接打开源稿",
+    )
+    scan = commands.add_parser("deck-scan", help="扫描 PPTX 整册结构（页序、标题、文字、对象数量）")
+    scan.add_argument("--source", required=True, type=Path, help="源 PPTX 文稿")
+    render = commands.add_parser("deck-render", help="批量导出整册页图 PNG")
+    render.add_argument("--source", required=True, type=Path, help="源 PPTX 文稿")
+    render.add_argument("--output", required=True, type=Path, help="页图输出目录")
+    render.add_argument("--slides", default="", help="逗号分隔的幻灯片 ID；留空表示整册")
+    render.add_argument(
+        "--engine",
+        choices=("cached", "legacy"),
+        default="cached",
+        help="cached：逐页使用单页迷你稿（默认）；legacy：直接打开源稿",
+    )
     export = commands.add_parser("deck-export", help="将单张汇报草稿按单位模板导出成可编辑 PPTX")
     export.add_argument("--template", required=True, type=Path, help="单位 PPTX 模板")
     export.add_argument("--output", required=True, type=Path, help="新建 PPTX 文件")
@@ -89,7 +119,16 @@ def _run_editor_command(args: argparse.Namespace) -> dict:
     if args.command == "deck-preview":
         from .deck_preview import preview_deck_slide
 
-        return preview_deck_slide(args.source, args.slide_id, _print_json)
+        return preview_deck_slide(args.source, args.slide_id, _print_json, args.engine)
+    if args.command == "deck-scan":
+        from .deck_scan import scan_deck
+
+        return scan_deck(args.source, _print_json)
+    if args.command == "deck-render":
+        from .deck_render import render_deck_pages
+
+        slide_ids = [int(item) for item in args.slides.split(",") if item.strip()]
+        return render_deck_pages(args.source, slide_ids, args.output, _print_json, args.engine)
     if args.command == "chat":
         return editor_api.chat_stream(_read_payload(), _print_json)
     if args.command == "compress":
