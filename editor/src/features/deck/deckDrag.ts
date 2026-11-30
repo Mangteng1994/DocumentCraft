@@ -101,3 +101,35 @@ export function resizeFrame(start: DeckFrame, dx: number, dy: number, size: Slid
   }
   return { x: start.x, y: start.y, cx, cy, rot: start.rot };
 }
+
+export const pictureHandles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
+export type PictureHandle = typeof pictureHandles[number];
+
+/** 按手柄方向计算图片版位，固定对边或对角；旋转版位在自身坐标系中缩放。 */
+export function resizePicture(start: DeckFrame, handle: PictureHandle, dx: number, dy: number, proportional: boolean): DeckFrame {
+  const angle = start.rot * Math.PI / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const localX = dx * cos + dy * sin;
+  const localY = dy * cos - dx * sin;
+  const horizontal = handle.includes("w") ? -1 : Number(handle.includes("e"));
+  const vertical = handle.includes("n") ? -1 : Number(handle.includes("s"));
+  const widthDelta = localX * horizontal;
+  const heightDelta = localY * vertical;
+  let cx = Math.max(EMU_PER_CSS_PX, Math.round(start.cx + widthDelta));
+  let cy = Math.max(EMU_PER_CSS_PX, Math.round(start.cy + heightDelta));
+  if (proportional && horizontal && vertical) {
+    // 将指针投影到原矩形对角线上，向内和向外拖动使用同一比例。
+    const change = (widthDelta * start.cx + heightDelta * start.cy) / (start.cx ** 2 + start.cy ** 2);
+    const factor = Math.max(EMU_PER_CSS_PX / Math.min(start.cx, start.cy), 1 + change);
+    cx = Math.round(start.cx * factor);
+    cy = Math.round(start.cy * factor);
+  }
+  const offsetX = horizontal * (cx - start.cx) / 2;
+  const offsetY = vertical * (cy - start.cy) / 2;
+  return {
+    x: Math.round(start.x + (start.cx - cx) / 2 + offsetX * cos - offsetY * sin),
+    y: Math.round(start.y + (start.cy - cy) / 2 + offsetX * sin + offsetY * cos),
+    cx, cy, rot: start.rot,
+  };
+}

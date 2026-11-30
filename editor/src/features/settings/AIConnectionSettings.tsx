@@ -7,10 +7,11 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
+import { open as choosePath } from "@tauri-apps/plugin-dialog";
 import { cancelDocflow, docflow, errorText, newJobId } from "../../backend";
 import { useAppStore } from "../../store";
 import { Field, StatusLine } from "../../components/Dialog";
-import { EFFORT_LABELS, loadAiStatus, type AiStatus, type ChatGPTModel, type Provider } from "./aiStatus";
+import { checkCodex, type CodexCheck, EFFORT_LABELS, loadAiStatus, type AiStatus, type ChatGPTModel, type Provider } from "./aiStatus";
 
 export function AIConnectionSettings() {
   const setApiKey = useAppStore((state) => state.setApiKey);
@@ -21,6 +22,10 @@ export function AIConnectionSettings() {
   const [model, setModel] = useState("");
   const [keyDraft, setKeyDraft] = useState("");
   const [imageModel, setImageModel] = useState("");
+  const [codexPath, setCodexPath] = useState("");
+  const [codexModel, setCodexModel] = useState("");
+  const [check, setCheck] = useState<CodexCheck | null>(null);
+  const [imageDefault, setImageDefault] = useState<"api" | "codex">("api");
   const [imageSize, setImageSize] = useState("");
   const [models, setModels] = useState<ChatGPTModel[]>([]);
   const [chatgptModel, setChatgptModel] = useState("");
@@ -72,6 +77,9 @@ export function AIConnectionSettings() {
         setEffort(loaded.chatgpt_effort);
         setImageModel(loaded.image_model);
         setImageSize(loaded.image_size);
+        setCodexPath(loaded.codex_path);
+        setCodexModel(loaded.codex_model);
+        setImageDefault(loaded.deck_image_provider);
       })
       .catch((error) => report(errorText(error), "error"));
     return () => {
@@ -136,7 +144,10 @@ export function AIConnectionSettings() {
         endpoint,
         model,
         chatgpt_model: chatgptModel,
-        chatgpt_effort: effortChoices.includes(effort) ? effort : "",
+        chatgpt_effort: selectedModel && !effortChoices.includes(effort) ? "" : effort,
+        codex_path: codexPath,
+        codex_model: codexModel,
+        deck_image_provider: imageDefault,
         image_model: imageModel,
         image_size: imageSize,
         image_quality: "",
@@ -148,6 +159,7 @@ export function AIConnectionSettings() {
       setApiKey(apiKey ?? "");
       setKeyDraft("");
       setStatus(await loadAiStatus());
+      window.dispatchEvent(new Event("dc-ai-settings-saved"));
       report(doneText);
     } catch (error) {
       report(errorText(error), "error");
@@ -162,6 +174,7 @@ export function AIConnectionSettings() {
   const waiting = loginJob !== null;
   return (
     <div className="dc-form">
+      <h3>文本分析连接</h3>
       <div className="dc-segmented" role="radiogroup" aria-label="连接方式">
         <button type="button" role="radio" aria-checked={provider === "api"} className={`dc-segment${provider === "api" ? " is-selected" : ""}`} onClick={() => setProvider("api")}>
           兼容 API
@@ -265,9 +278,55 @@ export function AIConnectionSettings() {
           </Field>
         </>
       )}
+      <h3>本机 Codex 生图</h3>
+      <Field label="Codex 程序" hint="使用 Codex 自身的登录状态。留空时自动查找。">
+        <input className="dc-input" value={codexPath} placeholder="自动查找 codex.exe"
+          onChange={(event) => { setCodexPath(event.target.value); setCheck(null); }} />
+      </Field>
+      <div className="dc-row-actions">
+        <button className="dc-button" disabled={busy} onClick={async () => {
+          const file = await choosePath({ filters: [{ name: "Codex CLI", extensions: ["exe"] }] });
+          if (typeof file === "string") { setCodexPath(file); setCheck(null); }
+        }}>选择程序</button>
+        <button className="dc-button" disabled={busy} onClick={async () => {
+          setBusy(true);
+          setCheck(null);
+          try { setCheck(await checkCodex(codexPath)); report("已完成本机检测，尚未生成图片。"); }
+          catch (error) { report(errorText(error), "error"); }
+          finally { setBusy(false); }
+        }}>检测连接</button>
+      </div>
+      {check && <div role="status">
+        <p>{check.version} · {check.path}</p>
+        <p>{check.loggedIn ? "Codex 已登录" : "请运行 codex login 登录"} · {check.imageEnabled ? "生图功能已启用" : "生图功能未启用，请检查 Codex 版本与设置"}</p>
+      </div>}
+      <details><summary>高级设置 · {codexModel || "gpt-6.1-sol"}</summary>
+        <Field label="Codex 模型" hint="留空使用已验证的 gpt-6.1-sol。自定义模型的生图能力需实际生成确认。">
+          <input className="dc-input" value={codexModel} placeholder="gpt-6.1-sol" onChange={(event) => setCodexModel(event.target.value)} />
+        </Field>
+        <button className="dc-button" disabled={!codexModel} onClick={() => setCodexModel("")}>恢复推荐模型</button>
+      </details>
+      <button className="dc-button" disabled={busy} onClick={async () => {
+        const directory = await choosePath({ directory: true, title: "选择测试图片保存目录" });
+        if (typeof directory !== "string") return;
+        setBusy(true);
+        report("正在生成海景测试图…");
+        try {
+          const result = await docflow<{ assets: string }>(["ai", "codex-sample"], {
+            input: { directory, codex_path: codexPath, codex_model: codexModel },
+          });
+          report(`测试图片已保存：${directory}/${result.assets}`);
+        } catch (error) { report(errorText(error), "error"); }
+        finally { setBusy(false); }
+      }}>生成测试图（使用 Codex 额度）</button>
+      <Field label="Deck 默认生图方式" hint="用于所有选择「跟随设置」的图片版位。">
+        <select className="dc-input" value={imageDefault} onChange={(event) => setImageDefault(event.target.value as "api" | "codex")}>
+          <option value="codex">本机 Codex</option><option value="api">兼容 API</option>
+        </select>
+      </Field>
       <StatusLine text={message} tone={tone} />
       <div className="dc-row-actions">
-        <button type="button" className="dc-button is-primary" onClick={() => void handleSave()} disabled={busy || waiting}>
+        <button type="button" className="dc-button is-primary" onClick={() => void handleSave()} disabled={busy || waiting || !status}>
           保存设置
         </button>
         {provider === "api" && status?.saved_key && (

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { resolveImageSource } from "../../editor/assets";
 import { deckCanvas } from "../../styles/tokens";
-import { limitFrame, moveFrame, resizeFrame } from "./deckDrag";
+import { limitFrame, moveFrame, pictureHandles, resizeFrame, resizePicture, type PictureHandle } from "./deckDrag";
 import {
   EMU_PER_CSS_PX,
   frameToCss,
@@ -98,8 +98,9 @@ function SourceVisual({ element }: { element: DeckSourceElement }) {
     left: `${(-x / cx) * 100}%`,
     top: `${(-y / cy) * 100}%`,
     maxWidth: "none",
-    // 元素本身按 rot 旋转，页图已包含源页里的旋转外观，这里不再叠加一次。
-    transform: "none",
+    // 页图已有源对象的旋转外观，绕源矩形中心反向旋转后再由外框应用当前角度。
+    transformOrigin: `${((x + cx / 2) / slideCx) * 100}% ${((y + cy / 2) / slideCy) * 100}%`,
+    transform: `rotate(${-element.sourceFrame.rot}deg)`,
   };
   return (
     <img
@@ -263,7 +264,7 @@ export function DeckPageCanvas({
    * 拿到的始终是同一份状态。同时 preventDefault，阻止文字选择与原生拖放——
    * 否则在文字元素上第二次按下会触发浏览器拖放，随后事件变成 pointercancel。
    */
-  const beginDrag = (event: ReactPointerEvent<HTMLElement>, element: DeckElement, mode: DragState["mode"]) => {
+  const beginDrag = (event: ReactPointerEvent<HTMLElement>, element: DeckElement, mode: DragState["mode"], handle?: PictureHandle) => {
     if (readOnly || element.locked || event.button !== 0) {
       return;
     }
@@ -315,7 +316,9 @@ export function DeckPageCanvas({
         latest = result.frame;
         latestGuides = { x: result.guideX, y: result.guideY };
       } else {
-        latest = resizeFrame(drag.frame, dx, dy, size, keepAspect && !moveEvent.shiftKey);
+        latest = handle
+          ? resizePicture(drag.frame, handle, dx, dy, !moveEvent.shiftKey)
+          : resizeFrame(drag.frame, dx, dy, size, keepAspect && !moveEvent.shiftKey);
         latestGuides = { x: null, y: null };
       }
       if (request) {
@@ -445,6 +448,7 @@ export function DeckPageCanvas({
           if (selected && !readOnly) {
             className += " is-selected";
           }
+          const picture = element.origin === "ai" && element.kind === "image" && Boolean(element.content.image?.path);
           const css = frame ? frameToCss(frame) : null;
           const style: CSSProperties = css
             ? {
@@ -480,7 +484,16 @@ export function DeckPageCanvas({
                   <span className="dc-deck-slot-text">{element.instruction || "写下这里要写什么"}</span>
                 </div>
               )}
-              {selected && !readOnly && css && (
+              {selected && !readOnly && !element.locked && css && picture && pictureHandles.map((handle) => (
+                <span
+                  key={handle}
+                  className="dc-deck-handle dc-picture-handle"
+                  data-handle={handle}
+                  title="拖角等比缩放；按住 Shift 自由调整。拖边中点调整宽或高。"
+                  onPointerDown={(event) => beginDrag(event, element, "resize", handle)}
+                />
+              ))}
+              {selected && !readOnly && !element.locked && css && !picture && (
                 <span
                   className="dc-deck-handle"
                   role="presentation"

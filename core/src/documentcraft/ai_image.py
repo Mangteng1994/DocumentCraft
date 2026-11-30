@@ -187,20 +187,25 @@ def generate_slot_image(
     `request` 需要 `directory`（草稿所在目录）与 `elementId`，可选 `pageTitle`、
     `instruction`、`caption`、`model`、`size`、`quality`。
     """
-    endpoint, key = _api_target(settings)
-    if settings.provider != "api":
-        raise ConversionError("生成图片需要兼容 API 的端点，当前连接方式不支持。")
-    directory = Path(str(request.get("directory") or "")).expanduser()
-    if not directory:
+    directory_value = str(request.get("directory") or "").strip()
+    if not directory_value:
         raise ConversionError("缺少整册草稿所在目录，无法保存生成的图片。")
+    directory = Path(directory_value).expanduser() / "assets"
     element_id = str(request.get("elementId") or "").strip() or "slot"
     body = _body(settings, request)
+    if settings.provider == "chatgpt":
+        if request.get("mode") != "diagram":
+            raise ConversionError("ChatGPT 套餐共享授权仅支持文字规划示意图。文生图请选择兼容 API。")
+        if emit:
+            emit({"status": "progress", "stage": "diagram", "message": "正在规划并绘制示意图…"})
+        return _diagram(request, settings, directory, element_id, body["prompt"])
     if emit:
         emit({"status": "progress", "stage": "request", "message": "正在请求 AI 生成图片…"})
+    endpoint, key = _api_target(settings)
     try:
         answer = _post(endpoint, key, body)
     except ConversionError as error:
-        if "不支持生成图片" not in str(error):
+        if request.get("mode") == "image" or "不支持生成图片" not in str(error):
             raise
         # 端点没有生图接口时退回本地示意图：仍然给用户一张能用的图，不外发图片请求。
         if emit:
@@ -227,9 +232,9 @@ def generate_slot_image(
 
 def probe_image_route(settings: AISettings) -> dict:
     """用一次空提示词探测端点有没有生图路由，不产生图片。"""
+    if settings.provider == "chatgpt":
+        return {"status": "ok", "supported": False, "message": "套餐共享授权不支持文生图工具，可使用本地示意图。"}
     endpoint, key = _api_target(settings)
-    if settings.provider != "api":
-        return {"status": "ok", "supported": False, "message": "当前连接方式不支持生图。"}
     body = {"model": DEFAULT_IMAGE_MODEL, "prompt": "", "n": 1, "size": DEFAULT_IMAGE_SIZE}
     try:
         _post(endpoint, key, body)

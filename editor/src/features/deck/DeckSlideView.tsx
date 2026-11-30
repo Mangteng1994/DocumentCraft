@@ -8,6 +8,7 @@ interface DeckSlideViewProps {
   png: string | null;
   choices: SlideAssetChoice[];
   onToggle: (id: number) => void;
+  showList?: boolean;
 }
 
 /** 定位值来自 PPTX，按钮的边框、颜色和排版使用应用设计令牌。 */
@@ -15,8 +16,9 @@ function hotspotStyle(bounds: SlideBounds): CSSProperties {
   return {
     left: `${bounds.left * 100}%`,
     top: `${bounds.top * 100}%`,
-    width: `${bounds.width * 100}%`,
-    height: `${bounds.height * 100}%`,
+    width: bounds.width === 0 ? "var(--dc-size-deck-handle-hit)" : `${bounds.width * 100}%`,
+    height: bounds.height === 0 ? "var(--dc-size-deck-handle-hit)" : `${bounds.height * 100}%`,
+    translate: `${bounds.width === 0 ? "-50%" : "0"} ${bounds.height === 0 ? "-50%" : "0"}`,
     transform: `rotate(${bounds.rotation}deg)`,
   };
 }
@@ -25,7 +27,7 @@ function assetLabel(asset: SourceAsset): string {
   return `${DECK_ASSET_LABELS[asset.kind]} · ${asset.name}`;
 }
 
-export function DeckSlideView({ pageTitle, png, choices, onToggle }: DeckSlideViewProps) {
+export function DeckSlideView({ pageTitle, png, choices, onToggle, showList = true }: DeckSlideViewProps) {
   return (
     <div className="dc-deck-slide">
       {png && (
@@ -48,8 +50,8 @@ export function DeckSlideView({ pageTitle, png, choices, onToggle }: DeckSlideVi
         </div>
       )}
       {choices.length === 0 ? (
-        <p className="dc-status-line">这一页没有可选的文字、图片、图表、表格或组合。</p>
-      ) : (
+        <p className="dc-status-line">这一页没有可选的文字、图片、视频、图表、表格、形状或组合。</p>
+      ) : showList && (
         <ul className="dc-search-matches" aria-label="当前页素材">
           {choices.map(({ asset, selected, state }) => (
             <li key={asset.shape_id}>

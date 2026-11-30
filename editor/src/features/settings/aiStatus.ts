@@ -8,6 +8,9 @@ export type Provider = "api" | "chatgpt";
 
 export interface AiStatus {
   provider: Provider;
+  deck_image_provider: "codex" | "api";
+  codex_model: string;
+  codex_path: string;
   endpoint: string;
   model: string;
   chatgpt_model: string;
@@ -20,6 +23,17 @@ export interface AiStatus {
   image_model: string;
   image_size: string;
   image_quality: string;
+}
+
+export interface CodexCheck {
+  path: string;
+  version: string;
+  loggedIn: boolean;
+  imageEnabled: boolean;
+}
+
+export function checkCodex(path: string): Promise<CodexCheck> {
+  return docflow<CodexCheck>(["ai", "codex-check"], { input: { codex_path: path } });
 }
 
 export interface ChatGPTModel {

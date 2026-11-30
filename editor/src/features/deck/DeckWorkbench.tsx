@@ -4,9 +4,12 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { StatusLine } from "../../components/Dialog";
 import { fileName, parentDirectory } from "../../paths";
 import { iconSize } from "../../styles/tokens";
+import { create } from "zustand";
+import { cancelDocflow } from "../../backend";
+import { checkCodex, loadAiStatus, type AiStatus, type Provider } from "../settings/aiStatus";
 import { DeckBookPreview } from "./DeckBookPreview";
 import { DeckSourceDialog } from "./DeckSourceDialog";
-import { confirmDeckAi, fillPageSlots, generateSlotImage, pendingSlots } from "./deckAi";
+import { confirmDeckAi, fillPageSlots, generateSlotImage, pendingSlots, type DeckImageResult } from "./deckAi";
 import { useDeckDraft } from "./deckDraft";
 import { DECK_EXTENSION, isDeckPath } from "./deckFile";
 import {
@@ -740,7 +743,7 @@ function ElementInspector({ element, onChange, onRemove, onFreePlace }: ElementI
         <SlotInspector element={element} onChange={onChange} />
       )}
       {element.origin === "ai" && (
-        <AiInspector element={element} onChange={onChange} />
+        <AiInspector key={element.id} element={element} onChange={onChange} />
       )}
       <button type="button" className="dc-button is-danger" onClick={onRemove}>
         <Trash2 size={iconSize.sm} /> 移除这一项
@@ -759,6 +762,19 @@ function measureImage(source: string): Promise<{ width: number; height: number }
   });
 }
 
+interface ImageTask {
+  job?: string;
+  message: string;
+  failed?: boolean;
+  cancelled?: boolean;
+}
+
+// 按文稿、页和版位保留进度，切换选区后仍可回到原位取消或查看结果。
+type ImageProvider = Provider | "codex";
+const providerNames = { api: "兼容 API", codex: "本机 Codex", chatgpt: "套餐示意图" };
+
+const useImageTasks = create<Record<string, ImageTask>>(() => ({}));
+
 interface AiInspectorProps {
   element: DeckAiElement;
   onChange: (patch: Partial<DeckElement>) => void;
@@ -769,9 +785,58 @@ interface AiInspectorProps {
  * 图片文件必须是本机真实文件，导出时才能作为原生图片插进 PPTX。
  */
 function AiInspector({ element, onChange }: AiInspectorProps) {
-  const [busy, setBusy] = useState(false);
+  const [importing, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [connection, setConnection] = useState<AiStatus | null>(null);
+  const provider = element.content.image?.provider;
+  const [codexReady, setCodexReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (element.kind !== "image") return;
+    let active = true;
+    const refresh = () => {
+      void loadAiStatus().then(
+        (status) => { if (active) setConnection(status); },
+        (reason) => { if (active) setError(String(reason)); },
+      );
+    };
+    refresh();
+    window.addEventListener("dc-ai-settings-saved", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("dc-ai-settings-saved", refresh);
+    };
+  }, [element.kind]);
+  const defaultProvider = connection?.deck_image_provider;
+  const requestedProvider = provider || defaultProvider;
+  useEffect(() => {
+    if (!connection || (requestedProvider !== "codex" && defaultProvider !== "codex")) return;
+    let active = true;
+    setCodexReady(null);
+    void checkCodex(connection.codex_path).then(
+      (check) => { if (active) setCodexReady(check.loggedIn && check.imageEnabled); },
+      () => { if (active) setCodexReady(false); },
+    );
+    return () => { active = false; };
+  }, [connection, requestedProvider, defaultProvider]);
+  const unavailable = (value?: ImageProvider) => {
+    if (value === "codex") return codexReady === false;
+    if (value === "chatgpt") return !connection?.account || !connection.chatgpt_model;
+    if (value === "api") return !connection?.env_key && !connection?.saved_key;
+    return true;
+  };
+  const fallback = Boolean(connection && provider && defaultProvider && provider !== defaultProvider
+    && unavailable(provider) && !unavailable(defaultProvider));
+  const imageProvider = fallback ? defaultProvider : requestedProvider;
+  const deckPath = useDeckStore((state) => state.file?.path);
+  const pageId = useDeckStore((state) => state.activePageId);
+  const taskKey = JSON.stringify([deckPath, pageId, element.id]);
+  const task = useImageTasks((tasks) => tasks[taskKey]);
+  const busy = importing || Boolean(task?.job);
+  const diagramOnly = imageProvider === "chatgpt";
   const image = element.content.image;
+  const missingDiagramModel = diagramOnly && (!connection?.account || !connection.chatgpt_model);
+  const missingBrief = imageProvider === "codex" && !image?.intent.trim() && !image?.caption.trim();
+  const cannotGenerate = busy || !connection || !imageProvider || unavailable(imageProvider) || (imageProvider === "codex" && codexReady === null) || missingDiagramModel || missingBrief;
   const setImage = (patch: Partial<DeckAiImage>) => {
     const next: DeckAiImage = { ...(image ?? createAiImage("", "")), ...patch };
     onChange({ content: { ...element.content, image: next } } as Partial<DeckElement>);
@@ -803,35 +868,63 @@ function AiInspector({ element, onChange }: AiInspectorProps) {
   };
   /** 让 AI 直接画一张：提示词由 docflow 拼，图片落进草稿目录的 assets/。 */
   const generatePicture = async () => {
-    if (!image) {
+    if (!image || !deckPath || !pageId || !imageProvider || useImageTasks.getState()[taskKey]?.job) {
       return;
     }
-    const state = useDeckStore.getState();
-    const deckPath = state.file?.path;
-    if (!deckPath) {
-      return;
-    }
-    const page = state.file?.deck.pages.find((item) => item.id === state.activePageId);
-    setBusy(true);
+    const page = findPage(useDeckStore.getState().file?.deck ?? null, pageId);
     setError("");
+    const originalImage = { ...image };
+    const run = generateSlotImage({
+      provider: imageProvider,
+      mode: diagramOnly ? "diagram" : "image",
+      elementId: element.id,
+      directory: parentDirectory(deckPath),
+      pageTitle: page?.title ?? "",
+      instruction: image.intent,
+      caption: image.caption,
+    }, (message) => {
+      const current = useImageTasks.getState()[taskKey];
+      if (current?.job === run.job && !current.cancelled) {
+        useImageTasks.setState({ [taskKey]: { ...current, message } });
+      }
+    });
+    useImageTasks.setState({ [taskKey]: { job: run.job, message: "正在启动…" } });
     try {
-      const result = await generateSlotImage({
-        elementId: element.id,
-        directory: parentDirectory(deckPath),
-        pageTitle: page?.title ?? "",
-        instruction: image.intent,
-        caption: image.caption,
-      });
-      setImage({
-        path: result.assets,
-        pixelWidth: result.width,
-        pixelHeight: result.height,
-        origin: "generated",
-      });
+      const result = await run.done as DeckImageResult;
+      const active = useImageTasks.getState()[taskKey];
+      if (active?.job !== run.job) {
+        return;
+      }
+      if (active.cancelled) {
+        throw new Error("已取消。");
+      }
+      if (!result.assets || !result.width || !result.height) {
+        throw new Error("生成任务未返回有效图片。");
+      }
+      const state = useDeckStore.getState();
+      const current = findPage(state.file?.deck ?? null, pageId)?.elements.find((item) => item.id === element.id);
+      if (state.file?.path === deckPath && current?.origin === "ai" && current.content.image) {
+        const liveImage = current.content.image;
+        if (liveImage.intent !== originalImage.intent || liveImage.caption !== originalImage.caption
+            || liveImage.path !== originalImage.path) {
+          throw new Error("版位的图意、图注或原图已更改，本次结果未应用。");
+        }
+        const updated = {
+          ...current.content.image, origin: "generated" as const, path: result.assets,
+          pixelWidth: result.width, pixelHeight: result.height,
+        };
+        state.updateElement(pageId, element.id, { content: { ...current.content, image: updated } });
+      }
+      useImageTasks.setState({ [taskKey]: { message: "" } });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(false);
+      const active = useImageTasks.getState()[taskKey];
+      if (active?.job !== run.job) {
+        return;
+      }
+      const cancelled = active.cancelled;
+      useImageTasks.setState({
+        [taskKey]: { message: cancelled ? "已取消。" : String(reason), failed: !cancelled },
+      });
     }
   };
 
@@ -850,6 +943,7 @@ function AiInspector({ element, onChange }: AiInspectorProps) {
         <span>图意（AI 给的）</span>
         <textarea
           className="dc-input dc-textarea is-short"
+          disabled={busy}
           value={image.intent}
           onChange={(event) => setImage({ intent: event.target.value })}
         />
@@ -858,6 +952,7 @@ function AiInspector({ element, onChange }: AiInspectorProps) {
         <span>图注</span>
         <input
           className="dc-input"
+          disabled={busy}
           value={image.caption}
           onChange={(event) => setImage({ caption: event.target.value })}
         />
@@ -873,17 +968,47 @@ function AiInspector({ element, onChange }: AiInspectorProps) {
           <option value="cover">铺满（裁掉多余部分）</option>
         </select>
       </label>
+      <label className="dc-deck-field">
+        <span>生图连接</span>
+        <select className="dc-input" value={provider || ""} disabled={busy || !connection}
+          onChange={(event) => setImage({ provider: (event.target.value || undefined) as ImageProvider | undefined })}>
+          <option value="">跟随设置{defaultProvider ? `（${providerNames[defaultProvider]}）` : ""}</option>
+          <option value="codex">本机 Codex · 文生图</option>
+          <option value="api">兼容 API · {connection?.image_model || "gpt-image-1"}</option>
+          <option value="chatgpt" disabled={!connection?.account || !connection.chatgpt_model}>
+            ChatGPT 套餐（仅示意图）· {connection?.account ? connection.chatgpt_model || "请先选择模型" : "请先登录"}
+          </option>
+        </select>
+      </label>
+      {fallback && provider && defaultProvider && (
+        <StatusLine text={`${providerNames[provider]} 不可用，本次生成使用默认连接：${providerNames[defaultProvider]}。`} />
+      )}
+      {connection && unavailable(imageProvider) && (
+        <StatusLine text="当前连接不可用，请在「设置 → AI 连接」检查配置，或更换生图连接。" />
+      )}
+      {imageProvider === "codex" && (
+        <p className="dc-deck-inspector-note">使用本机 Codex 登录，仅发送图意和图注。</p>
+      )}
       <div className="dc-row-actions is-start">
         <button type="button" className="dc-button is-primary" onClick={() => void choosePicture()} disabled={busy}>
-          {busy ? "正在导入…" : image.path ? "换一张图片" : "选择图片"}
+          {importing ? "正在导入…" : image.path ? "换一张图片" : "选择图片"}
         </button>
-        <button type="button" className="dc-button" onClick={() => void generatePicture()} disabled={busy}>
-          {busy ? "请稍候…" : "AI 生成图片"}
-        </button>
+        {task?.job ? (
+          <button type="button" className="dc-button" disabled={task.cancelled} onClick={() => {
+            if (!task.job) return;
+            useImageTasks.setState({ [taskKey]: { ...task, message: "正在取消…", cancelled: true } });
+            void cancelDocflow(task.job).catch((reason) => setError(String(reason)));
+          }}>取消生成</button>
+        ) : (
+          <button type="button" className="dc-button" onClick={() => void generatePicture()} disabled={cannotGenerate}>
+            {diagramOnly ? "生成本地示意图" : "AI 生成图片"}
+          </button>
+        )}
         {image.path && (
           <button
             type="button"
             className="dc-button"
+            disabled={busy}
             onClick={() => setImage({ path: "", pixelWidth: 0, pixelHeight: 0 })}
           >
             移除图片
@@ -898,6 +1023,7 @@ function AiInspector({ element, onChange }: AiInspectorProps) {
       ) : (
         <p className="dc-deck-inspector-note">还没选图片，导出时只写图注。</p>
       )}
+      {task?.message && <div role="status"><StatusLine text={task.message} tone={task.failed ? "error" : undefined} /></div>}
       {error && <StatusLine text={error} tone="error" />}
     </div>
   );

@@ -31,7 +31,7 @@ RELATIONSHIP_NAMESPACES = {
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "http://purl.oclc.org/ooxml/officeDocument/relationships",
 }
-SHAPE_LABELS = {"image": "图片", "video": "视频", "chart": "图表", "table": "表格", "group": "组合", "text": "文字"}
+SHAPE_LABELS = {"image": "图片", "video": "视频", "chart": "图表", "table": "表格", "group": "组合", "shape": "形状", "text": "文字"}
 
 
 def _read_xml(package: zipfile.ZipFile, name: str) -> ET.Element:
@@ -137,6 +137,15 @@ def _shape_kind(shape: ET.Element) -> tuple[str, str] | None:
     tag = shape.tag.rsplit("}", 1)[-1]
     if tag == "sp" and _shape_text(shape):
         return "text", "nvSpPr"
+    if tag == "cxnSp":
+        return "shape", "nvCxnSpPr"
+    if tag == "sp":
+        # 仅列出有几何图形的无文字形状，跳过空占位符。
+        properties = shape.find("./{*}spPr")
+        if properties is not None and any(
+            child.tag.rsplit("}", 1)[-1] in {"prstGeom", "custGeom"} for child in properties
+        ):
+            return "shape", "nvSpPr"
     if tag == "pic":
         # 视频与音频同样以图片形状存放封面，按封面判定种类就能原位复用到新页。
         media_tags = {"videoFile", "audioFile", "media", "quickTimeFile"}
@@ -255,7 +264,7 @@ def _shape_bounds(shape: ET.Element, width: int, height: int) -> dict | None:
         "height": int(extent.attrib["cy"]) / height,
         "rotation": int(transform.get("rot", "0")) / 60000,
     }
-    if bounds["width"] <= 0 or bounds["height"] <= 0:
+    if min(bounds["width"], bounds["height"]) < 0 or max(bounds["width"], bounds["height"]) == 0:
         return None
     return bounds
 

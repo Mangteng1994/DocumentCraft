@@ -1,5 +1,5 @@
 import { ask } from "@tauri-apps/plugin-dialog";
-import { docflow } from "../../backend";
+import { docflow, docflowStream } from "../../backend";
 import {
   defaultAiStyle,
   newDeckId,
@@ -246,6 +246,8 @@ export async function fillPageSlots(
 
 /** 生图请求体与返回体是 docflow `deck-image` 的契约。 */
 export interface DeckImageRequest {
+  mode?: "image" | "diagram";
+  provider?: "api" | "chatgpt" | "codex";
   elementId: string;
   /** 整册草稿所在目录：生成的图片写进它的 assets/。 */
   directory: string;
@@ -269,6 +271,11 @@ export interface DeckImageResult {
  * 提示词在 docflow 一侧拼，只带页标题、版位说明与图注；这里只把画面要求送出去，
  * 不外发旧稿内容、页图与其他页。
  */
-export function generateSlotImage(request: DeckImageRequest): Promise<DeckImageResult> {
-  return docflow<DeckImageResult>(["deck-image"], { input: request });
+export function generateSlotImage(request: DeckImageRequest, progress: (message: string) => void) {
+  return docflowStream(["deck-image"], (value) => {
+    const event = value as { status?: string; message?: string };
+    if (event?.status === "progress" && event.message) {
+      progress(event.message);
+    }
+  }, { input: request });
 }

@@ -107,6 +107,7 @@ export type DeckAiKind = "title" | "bullets" | "paragraph" | "table" | "callout"
 export type DeckSlotExpect = DeckAiKind;
 
 export interface DeckAiImage {
+  provider?: "codex" | "api" | "chatgpt";
   /** 一句话说清这张图要表达什么；AI 只给意图，图片文件由用户在本机挑。 */
   intent: string;
   /** 图注，排在图片下方。 */
@@ -339,12 +340,15 @@ export function sourceElementFromAsset(
   target: SlideSize,
   bounds: { left: number; top: number; width: number; height: number; rotation: number } | null,
 ): DeckSourceElement {
+  // 水平或竖直连接符的短边为零，画布裁切页图时为线宽留出一个源页像素。
+  const lineWidth = bounds?.width === 0 ? EMU_PER_CSS_PX : 0;
+  const lineHeight = bounds?.height === 0 ? EMU_PER_CSS_PX : 0;
   const sourceFrame: DeckSourceFrame | null = bounds
     ? {
-        x: Math.round(bounds.left * slideSize.cx),
-        y: Math.round(bounds.top * slideSize.cy),
-        cx: Math.round(bounds.width * slideSize.cx),
-        cy: Math.round(bounds.height * slideSize.cy),
+        x: Math.round(bounds.left * slideSize.cx - lineWidth / 2),
+        y: Math.round(bounds.top * slideSize.cy - lineHeight / 2),
+        cx: Math.round(bounds.width * slideSize.cx + lineWidth),
+        cy: Math.round(bounds.height * slideSize.cy + lineHeight),
         rot: bounds.rotation,
         slideCx: slideSize.cx,
         slideCy: slideSize.cy,

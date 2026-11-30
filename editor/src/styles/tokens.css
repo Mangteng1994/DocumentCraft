@@ -188,6 +188,7 @@
   --dc-size-deck-pages: 208px;              /* 整册工作台左侧页列表宽度 */
   --dc-size-deck-thumb: 176px;              /* 页列表缩略图宽度 */
   --dc-size-deck-inspector: 288px;
+  --dc-size-deck-source-list-limit: 30%; /* 对象清单最多占右栏高度的比例 */
   --dc-size-deck-source-pages: 220px;    /* 从旧稿加入素材：左栏页大纲宽度 */          /* 整册工作台右侧检查栏宽度 */
   --dc-size-deck-snap-threshold: 6px;       /* 画布吸附阈值（屏幕像素） */
   --dc-size-deck-handle: 9px;               /* 画布控制柄边长 */

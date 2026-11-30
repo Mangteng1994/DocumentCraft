@@ -15,8 +15,7 @@ interface DeckSourceDialogProps {
 
 /** 这一页可取的素材数量：文字、图片、视频、表格、图表、组合都算。 */
 function pageObjectCount(page: DeckPageSummary): number {
-  return page.counts.text + page.counts.image + page.counts.video
-    + page.counts.table + page.counts.chart + page.counts.group;
+  return Object.values(page.counts).reduce((total, count) => total + count, 0);
 }
 
 interface Preview {
@@ -210,11 +209,12 @@ export function DeckSourceDialog({ onClose }: DeckSourceDialogProps) {
           {notice && <p className="dc-status-line">{notice}</p>}
           {error && <p className="dc-status-line is-error">{error}</p>}
           {busy && <p className="dc-status-line">正在读这一页…</p>}
-          {preview && (
+          {preview?.png && (
             <div className="dc-deck-source-preview">
               <DeckSlideView
                 pageTitle={pages.find((item) => item.slide_id === preview.source.slide_id)?.title ?? ""}
                 png={preview.png}
+                showList={false}
                 choices={choices}
                 onToggle={toggle}
               />

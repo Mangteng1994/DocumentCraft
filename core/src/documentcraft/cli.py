@@ -87,7 +87,7 @@ def _build_parser() -> argparse.ArgumentParser:
     assistant.add_argument("--question", required=True)
 
     ai = commands.add_parser("ai", help="AI 连接设置与 ChatGPT 登录")
-    ai.add_argument("action", choices=("status", "save", "login", "logout", "models"))
+    ai.add_argument("action", choices=("status", "save", "login", "logout", "models", "codex-check", "codex-sample"))
 
     # 流式输出：每段回答一行 {"type": "delta"}，最后一行 {"type": "done"} 或错误对象。
     commands.add_parser("chat", help="Copilot 多轮对话，从标准输入读取对话 JSON")
@@ -172,7 +172,17 @@ def _run_editor_command(args: argparse.Namespace) -> dict:
     if args.command == "deck-image":
         from .ai_image import generate_slot_image
 
-        return generate_slot_image(editor_api.ai_settings(), _read_payload(), _print_json)
+        request = _read_payload()
+        if request.get("provider") == "codex":
+            from .codex_image import generate_codex_image
+
+            saved = editor_api.ai_status()
+            return generate_codex_image(request, _print_json, saved["codex_path"], saved["codex_model"])
+        settings = editor_api.ai_settings(request.get("provider"))
+        saved = editor_api.ai_status()
+        for field in ("size", "quality", "model"):
+            request.setdefault(field, saved["image_" + field])
+        return generate_slot_image(settings, request, _print_json)
     if args.command == "deck-image-probe":
         from .ai_image import probe_image_route
 
@@ -200,6 +210,15 @@ def _run_editor_command(args: argparse.Namespace) -> dict:
         if args.action == "search":
             return editor_api.assistant_search(args.workspace, args.question)
         return editor_api.assistant_organize(args.workspace, args.question, _read_payload())
+    if args.action in {"codex-check", "codex-sample"}:
+        from .codex_image import check_connection, generate_codex_image
+
+        payload = _read_payload()
+        configured = str(payload.get("codex_path") or "")
+        if args.action == "codex-check":
+            return check_connection(configured)
+        payload["instruction"] = "横向全景，蔚蓝海洋，远处海天相接。"
+        return generate_codex_image(payload, _print_json, configured, str(payload.get("codex_model") or ""))
     actions = {
         "status": editor_api.ai_status,
         "login": editor_api.ai_login,

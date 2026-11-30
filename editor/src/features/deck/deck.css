@@ -5,6 +5,7 @@
 }
 
 .dc-deck-preview {
+  align-self: start;
   position: relative;
   overflow: hidden;
   max-width: var(--dc-size-document);
@@ -19,6 +20,7 @@
 }
 
 .dc-deck-hotspot {
+  padding: 0;
   position: absolute;
   border: none;
   background: none;
@@ -135,6 +137,27 @@
   width: calc(var(--dc-size-deck-handle-hit) / var(--dc-deck-stage-scale, 1));
   height: calc(var(--dc-size-deck-handle-hit) / var(--dc-deck-stage-scale, 1));
 }
+
+.dc-deck-el.is-ai > .dc-deck-el-image {
+  width: 100%;
+  height: 100%;
+}
+
+.dc-picture-handle[data-handle*="n"] { top: 0; bottom: auto; }
+.dc-picture-handle[data-handle*="w"] { left: 0; right: auto; }
+.dc-picture-handle:is([data-handle="n"], [data-handle="s"]) {
+  left: 50%;
+  right: auto;
+  translate: -50% 0;
+  cursor: ns-resize;
+}
+.dc-picture-handle:is([data-handle="w"], [data-handle="e"]) {
+  top: 50%;
+  bottom: auto;
+  translate: 0 -50%;
+  cursor: ew-resize;
+}
+.dc-picture-handle:is([data-handle="ne"], [data-handle="sw"]) { cursor: nesw-resize; }
 
 .dc-deck-guide {
   position: absolute;
@@ -688,13 +711,34 @@
 }
 
 .dc-deck-source-preview {
-  display: flex;
   flex: 1;
+  min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  container-type: size;
+}
+
+.dc-deck-source-preview .dc-deck-slide {
+  justify-items: center;
+}
+
+.dc-deck-source-preview .dc-deck-preview {
+  max-width: 100%;
+  border: none;
+}
+
+/* 页图与热点共用实际图像边界，横页和竖页均按可用宽高等比缩放。 */
+.dc-deck-source-preview .dc-deck-preview-image {
+  width: auto;
+  max-width: 100%;
+  max-height: 100cqh;
 }
 
 .dc-deck-source-assets {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: var(--dc-size-deck-source-list-limit);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-wrap: wrap;
   gap: var(--dc-space-sm);

@@ -372,7 +372,7 @@ def _text_value(values: dict, name: str, default: str = "") -> str:
     return default
 
 
-def ai_settings() -> AISettings:
+def ai_settings(provider_override: str | None = None) -> AISettings:
     """按保存的设置和本次进程收到的 API Key 构造连接设置。
 
     Key 优先用编辑器进程经环境变量传来的（用户在设置里刚输入、尚未落盘时仍可用），
@@ -380,7 +380,12 @@ def ai_settings() -> AISettings:
     """
     values = _saved_values()
     provider = _text_value(values, "provider", "API Key")
-    if provider in CHATGPT_PROVIDERS:
+    if provider_override is not None and provider_override not in {"api", "chatgpt"}:
+        raise ConversionError("未知的 AI 连接方式。")
+    use_chatgpt = provider in CHATGPT_PROVIDERS
+    if provider_override is not None:
+        use_chatgpt = provider_override == "chatgpt"
+    if use_chatgpt:
         model = _text_value(values, "chatgpt_model")
         effort = _text_value(values, "chatgpt_effort")
         return AISettings("chatgpt", model=model, reasoning_effort=effort)
@@ -410,6 +415,9 @@ def ai_status() -> dict:
         "account": saved_account(),
         "env_key": bool(os.environ.get("OPENAI_API_KEY")),
         "saved_key": bool(_text_value(values, "api_key")),
+        "deck_image_provider": _text_value(values, "deck_image_provider", "codex" if provider in CHATGPT_PROVIDERS else "api"),
+        "codex_path": _text_value(values, "codex_path"),
+        "codex_model": _text_value(values, "codex_model"),
         "image_model": _text_value(values, "image_model"),
         "image_size": _text_value(values, "image_size"),
         "image_quality": _text_value(values, "image_quality"),
@@ -425,7 +433,8 @@ def save_ai_settings(payload: dict) -> dict:
     provider = payload.get("provider")
     if provider not in {"api", "chatgpt"}:
         raise ConversionError("未知的 AI 连接方式。")
-    previous_key = _text_value(_saved_values(), "api_key")
+    previous = _saved_values()
+    previous_key = _text_value(previous, "api_key")
     values = {
         # 沿用旧桌面版写入的取值，旧版本仍可读取同一设置文件。
         "provider": "Sign in with ChatGPT" if provider == "chatgpt" else "API Key",
@@ -438,12 +447,17 @@ def save_ai_settings(payload: dict) -> dict:
         "image_size": _text_value(payload, "image_size").strip(),
         "image_quality": _text_value(payload, "image_quality").strip(),
     }
+    for field in ("codex_path", "codex_model", "deck_image_provider"):
+        values[field] = _text_value(payload, field, _text_value(previous, field)).strip()
+    if values["deck_image_provider"] not in {"api", "codex"}:
+        values["deck_image_provider"] = "codex" if provider == "chatgpt" else "api"
+    values["schemaVersion"] = 2
     if "api_key" in payload:
         values["api_key"] = protect_secret(_text_value(payload, "api_key").strip())
     elif previous_key:
         values["api_key"] = previous_key
-    if not values["api_key"]:
-        values.pop("api_key")
+    if not values.get("api_key"):
+        values.pop("api_key", None)
     path = settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:

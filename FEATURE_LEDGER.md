@@ -532,3 +532,31 @@ foreach ($step in 'save','reopen','style','full','skip','plain') {
 5. **AI 生成图片**（DC-098）：`docflow deck-image` 走 `{端点}/images/generations`；本机端点无该路由（404/405），退回本地示意图并在界面给出原因，实测出图成功。
 
 验证：`python -m unittest core.tests.test_ai_image core.tests.test_deck_office core.tests.test_deck_scan core.tests.test_deck_minideck` 全部通过（14 + 11 + 7 + 7）；`pnpm typecheck`、`pnpm build` 通过。未测试：真实生图端点（本机不支持）、界面拖拽（cua-driver 无法向 WebView2 投递指针事件，只做了几何核对与代码走查）。
+
+## 2026-11-30 旧稿预览选框与箭头（DC-091，Must）
+
+- 验收条件：缩放预览时选框贴合原页对象，独立箭头形状与连接符可在原页或素材清单中点选。
+- 已实现，未测试。涉及 DeckSlideView.tsx、deck.css、DeckSourceDialog.tsx、deckSource.ts 和 deck_preview.py。
+
+- 旧稿选择窗口优先显示整页预览，下方对象清单独立滚动（DC-091，Must）。
+- 已实现，未测试。布局位于 deck.css，对象清单高度上限由 tokens.css 控制。
+
+## 2026-11-30 版位生图连接选择（DC-098，Must）
+
+- 验收条件：在版位选择已配置的 API 或 ChatGPT 套餐，默认沿用设置；本次选择只作用于生图。套餐请求返回图片后可直接在版位使用。
+- 已实现，未测试。连接选择位于 DeckWorkbench.tsx，命令路由位于 cli.py，套餐生图位于 siwc.py，图片保存位于 ai_image.py。
+
+- DC-098 修订验收条件：套餐连接明确标为本地示意图；真实文生图由用户选择生图 API。套餐对 image_generation 的实际响应为 subscription_sharing_unsupported_capability。
+- 已实现。已通过真实服务响应定位套餐限制；修复后界面操作未测试。
+
+## 本机 Codex 图片版位生成（DC-098，Must）
+
+- 验收条件：可在图片版位显式选择本机 Codex，以图意和图注生成 PNG；可识别运行状态、取消和失败，仅在校验成功后将素材写入原版位，沿用草稿保存及导出路径。状态：已实现，未做新版界面测试。
+- 实现：codex_image.py、cli.py、deckAi.ts、DeckWorkbench.tsx。已按 Cage Claude Opus medium 评审加入任务编号、版位与内容快照核对，以及原位取消。前端与 Windows 测试包 0.4.5-deck.6 构建通过；此前独立 spike 已验证 CLI 生成及会话 PNG 取回。
+
+- DC-098（Must）：AI 连接分区配置分析和 Codex，检测登录与功能开关，可覆盖模型、设置整册默认及保存单版位覆盖；覆盖不可用时显示实际回退路径。已实现：AIConnectionSettings.tsx、DeckWorkbench.tsx、deckModel.ts、editor_api.py、codex_image.py、cli.py。前端和 Windows 测试包 0.4.5-deck.7 构建通过，未做界面测试。
+
+- DC-098（Must）：共享目录保存配图时只需在 assets 内写文件，发布失败时提示本机原图位置。已实现于 codex_image.py。既有海景 PNG 已恢复至共享盘并核对哈希；0.4.5-deck.8 构建通过，新版界面未测试。
+
+- DC-090、DC-098（Must）：选中生成的图片后可拖四角等比缩放、拖边中点单轴修改版位大小，拖动中实时预览，松开记录一次修改。
+- 已实现：DeckPageCanvas.tsx、deckDrag.ts、deck.css。前端类型检查、构建与 Windows 安装包 0.4.5-deck.9 构建通过；未做真实鼠标拖动和导出验收。
