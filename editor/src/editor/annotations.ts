@@ -109,27 +109,30 @@ export function locateNote(doc: PMNode, anchor: NoteAnchor, blocks = collectText
   if (!anchor.quote) {
     return null;
   }
-  const exact: NoteRange[] = [];
-  const loose: NoteRange[] = [];
+  let exact: NoteRange | null = null;
+  let first: NoteRange | null = null;
+  let matches = 0;
   for (const block of blocks) {
     let offset = block.text.indexOf(anchor.quote);
     while (offset !== -1) {
       const end = offset + anchor.quote.length;
-      const range = rangeAt(block, offset, anchor.quote.length);
-      loose.push(range);
-      const prefixMatches = block.text.slice(0, offset).endsWith(anchor.prefix);
-      const suffixMatches = block.text.slice(end).startsWith(anchor.suffix);
+      matches += 1;
+      first ??= rangeAt(block, offset, anchor.quote.length);
+      const prefixMatches = block.text.endsWith(anchor.prefix, offset);
+      const suffixMatches = block.text.startsWith(anchor.suffix, end);
       if (prefixMatches && suffixMatches) {
-        exact.push(range);
+        if (exact) {
+          return null;
+        }
+        exact = rangeAt(block, offset, anchor.quote.length);
       }
       offset = block.text.indexOf(anchor.quote, offset + 1);
     }
   }
-  const candidates = exact.length > 0 ? exact : loose;
-  if (candidates.length !== 1) {
-    return null;
+  if (exact || matches === 1) {
+    return exact ?? first;
   }
-  return candidates[0];
+  return null;
 }
 
 /** 从当前选区生成批注锚点。选区需在同一文本块内且含有文字。 */
@@ -157,18 +160,36 @@ export function anchorFromSelection(state: EditorState): NoteAnchor | null {
   return { quote, prefix, suffix };
 }
 
-function buildState(doc: PMNode, notes: Note[], activeId: string | null): AnnotationState {
-  const blocks = collectTextblocks(doc);
+/** 正文未变时复用已解析过的锚点，点击、修改批注正文和空列表无需扫描文档。 */
+function locateNotes(doc: PMNode, notes: Note[], previous?: AnnotationState): Map<string, NoteRange> {
+  if (notes === previous?.notes) {
+    return previous.ranges;
+  }
+  const oldNotes = new Map(previous?.notes.map((note) => [note.id, note]));
   const ranges = new Map<string, NoteRange>();
-  const decorations: Decoration[] = [];
+  let blocks: TextblockText[] | undefined;
   for (const note of notes) {
-    const range = locateNote(doc, note, blocks);
-    if (!range) {
-      continue;
+    const old = oldNotes.get(note.id);
+    let range: NoteRange | null | undefined;
+    if (old && old.quote === note.quote && old.prefix === note.prefix && old.suffix === note.suffix) {
+      range = previous?.ranges.get(note.id);
+    } else {
+      blocks ??= collectTextblocks(doc);
+      range = locateNote(doc, note, blocks);
     }
-    ranges.set(note.id, range);
-    const className = note.id === activeId ? "dc-annotation dc-annotation-active" : "dc-annotation";
-    decorations.push(Decoration.inline(range.from, range.to, { class: className, "data-note-id": note.id }));
+    if (range) {
+      ranges.set(note.id, range);
+    }
+  }
+  return ranges;
+}
+
+function buildState(doc: PMNode, notes: Note[], activeId: string | null, previous?: AnnotationState): AnnotationState {
+  const ranges = locateNotes(doc, notes, previous);
+  const decorations: Decoration[] = [];
+  for (const [id, range] of ranges) {
+    const className = id === activeId ? "dc-annotation dc-annotation-active" : "dc-annotation";
+    decorations.push(Decoration.inline(range.from, range.to, { class: className, "data-note-id": id }));
   }
   return { notes, activeId, ranges, decorations: DecorationSet.create(doc, decorations) };
 }
@@ -202,7 +223,7 @@ export const annotationExtension = Extension.create({
             const notes = meta?.notes ?? previous.notes;
             const activeId = meta?.activeId !== undefined ? meta.activeId : previous.activeId;
             // 编辑后按原文重新定位，而不是映射旧位置：与导出 Word 时的定位结果保持一致。
-            return buildState(newState.doc, notes, activeId);
+            return buildState(newState.doc, notes, activeId, transaction.docChanged ? undefined : previous);
           },
         },
         props: {

@@ -104,6 +104,7 @@ export interface AppState {
   selectionCharCount: number;
   notes: Note[];
   activeNoteId: string | null;
+  notesLoading: boolean;
   sidebarView: SidebarView;
   rightPanel: RightPanel;
   overlay: Overlay;
@@ -148,8 +149,6 @@ export interface AppState {
   setOutlineCollapsed: (collapsed: Set<string>) => void;
   bumpDocVersion: () => void;
   setWordCounts: (total: number, selected: number) => void;
-  setNotes: (notes: Note[]) => void;
-  setActiveNoteId: (id: string | null) => void;
   setSidebarView: (view: SidebarView) => void;
   setRightPanel: (panel: RightPanel) => void;
   setOverlay: (overlay: Overlay) => void;
@@ -209,6 +208,7 @@ export const useAppStore = create<AppState>((set) => ({
   selectionCharCount: 0,
   notes: [],
   activeNoteId: null,
+  notesLoading: false,
   sidebarView: "files",
   rightPanel: null,
   overlay: null,
@@ -287,8 +287,6 @@ export const useAppStore = create<AppState>((set) => ({
       }
       return { documentCharCount, selectionCharCount };
     }),
-  setNotes: (notes) => set({ notes }),
-  setActiveNoteId: (activeNoteId) => set({ activeNoteId }),
   setSidebarView: (sidebarView) => set({ sidebarView }),
   setRightPanel: (rightPanel) => set({ rightPanel, commentRequest: null }),
   setOverlay: (overlay) => set({ overlay, contextMenu: null }),

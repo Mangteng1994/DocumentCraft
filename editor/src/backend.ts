@@ -188,6 +188,16 @@ export async function docflow<T>(args: string[], options: DocflowOptions = {}): 
     input,
     apiKey: options.apiKey ?? null,
   });
+  return parseDocflowResult<T>(output);
+}
+
+/** 通过复用的 sidecar 读写当前文档的 SQLite 批注。 */
+export async function requestNotes<T>(action: "list" | "add" | "update" | "delete", source: string, payload?: unknown, id?: string): Promise<T> {
+  const output = await invoke<string>("notes_request", { request: { action, source, payload, id } });
+  return parseDocflowResult<T>(output);
+}
+
+function parseDocflowResult<T>(output: string): T {
   let result: unknown;
   try {
     result = JSON.parse(output);

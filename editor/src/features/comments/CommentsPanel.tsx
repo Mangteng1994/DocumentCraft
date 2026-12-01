@@ -20,16 +20,25 @@ function NoteItem({ note, located, active }: { note: Note; located: boolean; act
   const [draft, setDraft] = useState(note.body);
   const [error, setError] = useState("");
 
-  const handleReveal = () => {
+  const handleReveal = (target: HTMLButtonElement) => {
     selectNote(note.id);
     const editor = getEditor();
     if (!editor) {
       return;
     }
     const range = noteRanges(editor.state).get(note.id);
-    if (range) {
-      revealPosition(range.from, range.to);
+    if (!range) {
+      setError("待定位：当前文档中找不到唯一匹配的原文。");
+      return;
     }
+    setError("");
+    const store = useAppStore.getState();
+    store.setPreview(null);
+    const panel = target.closest(".dc-panel");
+    if (panel && getComputedStyle(panel).position === "absolute") {
+      store.setRightPanel(null);
+    }
+    revealPosition(range.from, range.to);
   };
 
   const handleSave = async () => {
@@ -52,11 +61,12 @@ function NoteItem({ note, located, active }: { note: Note; located: boolean; act
 
   return (
     <li className={`dc-note${active ? " is-active" : ""}`}>
-      <button type="button" className="dc-note-quote" onClick={handleReveal} title="定位到正文">
-        {note.quote}
+      <button type="button" className="dc-note-target" onClick={(event) => handleReveal(event.currentTarget)} title="定位到正文">
+        <span className="dc-note-quote">{note.quote}</span>
+        {!editing && <span className="dc-note-body">{note.body}</span>}
       </button>
       {!located && <span className="dc-badge is-warning">待定位</span>}
-      {editing ? (
+      {editing && (
         <div className="dc-note-edit">
           <textarea className="dc-input dc-textarea" value={draft} onChange={(event) => setDraft(event.target.value)} />
           <div className="dc-row-actions">
@@ -68,8 +78,6 @@ function NoteItem({ note, located, active }: { note: Note; located: boolean; act
             </button>
           </div>
         </div>
-      ) : (
-        <p className="dc-note-body">{note.body}</p>
       )}
       {!editing && (
         <div className="dc-row-actions">
@@ -89,12 +97,14 @@ function NoteItem({ note, located, active }: { note: Note; located: boolean; act
 export function CommentsPanel() {
   const filePath = useAppStore((state) => state.filePath);
   const notes = useAppStore((state) => state.notes);
+  const notesLoading = useAppStore((state) => state.notesLoading);
   const activeNoteId = useAppStore((state) => state.activeNoteId);
   const docVersion = useAppStore((state) => state.docVersion);
   const commentRequest = useAppStore((state) => state.commentRequest);
   const clearCommentRequest = useAppStore((state) => state.clearCommentRequest);
   const [pending, setPending] = useState<NoteAnchor | null>(null);
   const [body, setBody] = useState("");
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [tone, setTone] = useState<"normal" | "error" | "warning">("normal");
 
@@ -126,12 +136,12 @@ export function CommentsPanel() {
   };
 
   useEffect(() => {
-    if (!commentRequest) {
+    if (!commentRequest || saving) {
       return;
     }
     startDraft(commentRequest);
     clearCommentRequest();
-  }, [commentRequest, clearCommentRequest]);
+  }, [commentRequest, clearCommentRequest, saving]);
 
   /** 用打开面板前捕获的选区建立草稿。 */
   function startDraft(anchor: NoteAnchor): void {
@@ -141,9 +151,10 @@ export function CommentsPanel() {
   }
 
   const handleAdd = async () => {
-    if (!pending) {
+    if (!pending || saving) {
       return;
     }
+    setSaving(true);
     try {
       await addNote(pending, body.trim());
       setPending(null);
@@ -151,6 +162,8 @@ export function CommentsPanel() {
       show("");
     } catch (error) {
       show(errorText(error), "error");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -186,7 +199,7 @@ export function CommentsPanel() {
   return (
     <div className="dc-panel-content">
       <div className="dc-panel-toolbar">
-        <button type="button" className="dc-button is-primary" onClick={handleStart}>
+        <button type="button" className="dc-button is-primary" disabled={saving} onClick={handleStart}>
           <MessageSquarePlus size={iconSize.sm} />
           为选区添加批注
         </button>
@@ -202,22 +215,23 @@ export function CommentsPanel() {
             className="dc-input dc-textarea"
             placeholder="输入批注"
             autoFocus
+            disabled={saving}
             value={body}
             onChange={(event) => setBody(event.target.value)}
           />
           <div className="dc-row-actions">
-            <button type="button" className="dc-button" onClick={() => setPending(null)}>
+            <button type="button" className="dc-button" disabled={saving} onClick={() => setPending(null)}>
               取消
             </button>
-            <button type="button" className="dc-button is-primary" disabled={!body.trim()} onClick={() => void handleAdd()}>
-              保存批注
+            <button type="button" className="dc-button is-primary" disabled={saving || !body.trim()} onClick={() => void handleAdd()}>
+              {saving ? "正在保存…" : "保存批注"}
             </button>
           </div>
         </div>
       )}
       <StatusLine text={message} tone={tone} />
       {notes.length === 0 ? (
-        <div className="dc-sidebar-empty">还没有批注。选中正文后点击「为选区添加批注」。</div>
+        <div className="dc-sidebar-empty">{notesLoading ? "正在读取批注…" : "还没有批注。选中正文后点击「为选区添加批注」。"}</div>
       ) : (
         <ul className="dc-note-list">
           {notes.map((note) => (

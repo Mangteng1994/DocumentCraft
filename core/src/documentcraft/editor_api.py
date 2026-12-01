@@ -186,12 +186,12 @@ def add_note(source: Path, payload: dict) -> dict:
     prefix = _note_text(payload.get("prefix", ""), "prefix", required=False)
     suffix = _note_text(payload.get("suffix", ""), "suffix", required=False)
     body = _note_text(payload.get("body"), "body", required=True).strip()
-    revision = sha256(source.read_bytes()).hexdigest()
     database = _notes_database(source.parent)
     database.parent.mkdir(exist_ok=True)
     with closing(sqlite3.connect(database)) as db:
         db.execute(SCHEMA)
-        values = (source.name, revision, UNANCHORED_BLOCK, 0, quote, prefix, suffix, body)
+        # 文本锚点没有旧版的块坐标，无需为无效坐标重新读取整篇 Markdown 计算版本哈希。
+        values = (source.name, "", UNANCHORED_BLOCK, 0, quote, prefix, suffix, body)
         cursor = db.execute(INSERT_NOTE, values)
         db.commit()
         row_id = cursor.lastrowid

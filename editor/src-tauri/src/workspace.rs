@@ -263,11 +263,19 @@ pub async fn list_dir(path: String, show_all: Option<bool>) -> Result<TreeNode, 
 
 /// 以 UTF-8 读取 Markdown，去掉 BOM。
 #[tauri::command]
-pub fn read_text(path: String) -> Result<String, String> {
-    let bytes = fs::read(&path).map_err(|error| format!("无法读取 {path}：{error}"))?;
-    let text = String::from_utf8(bytes).map_err(|_| format!("{path} 不是 UTF-8 编码的文本"))?;
-    let content = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    Ok(content.to_string())
+pub async fn read_text(path: String) -> Result<String, String> {
+    // 网络共享读取可能阻塞，不能占用窗口消息线程。
+    let task = tauri::async_runtime::spawn_blocking(move || read_markdown_file(&path));
+    task.await.map_err(|error| error.to_string())?
+}
+
+fn read_markdown_file(path: &str) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|error| format!("无法读取 {path}：{error}"))?;
+    let mut text = String::from_utf8(bytes).map_err(|_| format!("{path} 不是 UTF-8 编码的文本"))?;
+    if text.starts_with('\u{feff}') {
+        text.remove(0);
+    }
+    Ok(text)
 }
 
 /// 保存 Markdown。先写同目录临时文件再替换，避免写到一半时源文件损坏。
@@ -1303,9 +1311,9 @@ mod tests {
         let root = scratch("write");
         let path = root.join("文档.md").to_string_lossy().into_owned();
         fs::write(&path, "\u{feff}旧内容\r\n").unwrap();
-        assert_eq!(read_text(path.clone()).unwrap(), "旧内容\r\n");
+        assert_eq!(read_markdown_file(&path).unwrap(), "旧内容\r\n");
         write_text(path.clone(), "# 新内容\r\n".to_string()).unwrap();
-        assert_eq!(read_text(path.clone()).unwrap(), "# 新内容\r\n");
+        assert_eq!(read_markdown_file(&path).unwrap(), "# 新内容\r\n");
         let leftovers: Vec<_> = fs::read_dir(&root)
             .unwrap()
             .flatten()

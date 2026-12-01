@@ -33,7 +33,7 @@ import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { WordCountStatus } from "./components/WordCountStatus";
 import { UpdateBadge } from "./features/updater/UpdateBadge";
 import { useAutoUpdate } from "./features/updater/useAutoUpdate";
-import { chooseFile, chooseWorkspace } from "./documentActions";
+import { chooseFile, chooseWorkspace, finishNoteWrites } from "./documentActions";
 import { fileName } from "./paths";
 import { useSettings } from "./settings/settingsStore";
 import { useEditorAppearance, useTheme } from "./settings/theme";
@@ -128,6 +128,10 @@ export function App() {
   useEffect(() => {
     const appWindow = getCurrentWindow();
     const unlisten = appWindow.onCloseRequested(async (event) => {
+      if (!await finishNoteWrites()) {
+        event.preventDefault();
+        return;
+      }
       if (useAppStore.getState().imageRenameRunning) {
         event.preventDefault();
         useAppStore.getState().setStatus("图片正在改名并更新引用，请完成后再关闭窗口。");

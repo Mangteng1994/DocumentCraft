@@ -12,6 +12,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { fileName } from "../../paths";
+import { finishNoteWrites } from "../../documentActions";
 import { getSettings, useSettings } from "../../settings/settingsStore";
 import { useAppStore } from "../../store";
 
@@ -137,10 +138,14 @@ export async function installUpdate(): Promise<void> {
   if (!update || useUpdate.getState().phase !== "ready") {
     return;
   }
+  if (!await finishNoteWrites()) {
+    useUpdate.setState({ error: "批注写入失败，请先处理后再安装更新。" });
+    return;
+  }
   try {
     const active = await invoke<number>("docflow_active");
     if (active > 0) {
-      useUpdate.setState({ error: "有 AI 或转换任务正在运行，请等待完成后再安装更新。" });
+      useUpdate.setState({ error: "后台任务正在运行，请等待完成后再安装更新。" });
       return;
     }
   } catch (error) {

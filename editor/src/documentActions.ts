@@ -11,7 +11,7 @@ import {
   copyEntry,
   createFolder,
   createMarkdown,
-  docflow,
+  requestNotes,
   errorText,
   imageRenameDocuments,
   listDir,
@@ -28,6 +28,7 @@ import {
 } from "./backend";
 import { setDocumentDirectory } from "./editor/assets";
 import {
+  baselineMarkdown,
   currentMarkdown,
   getEditor,
   loadMarkdown,
@@ -37,7 +38,7 @@ import {
   snapshotDocument,
   type DocumentSnapshot,
 } from "./editor/editorHandle";
-import { setAnnotationMeta, type Note, type NoteAnchor } from "./editor/annotations";
+import { annotationKey, setAnnotationMeta, type Note, type NoteAnchor } from "./editor/annotations";
 import { fileName, joinPath, parentDirectory } from "./paths";
 import { imageReferenceTransaction, isManagedImage, registerImageRename, rewriteImageMarkdown } from "./editor/imageReferences";
 import { MAX_RECENT_WORKSPACES } from "./settings/schema";
@@ -283,10 +284,11 @@ async function performImageRename(source: string, newStem: string): Promise<numb
   for (const [path, snapshot] of snapshots) {
     const transaction = imageReferenceTransaction(snapshot.state, path, source, renamed);
     if (transaction) {
+      const baseline = baselineMarkdown(snapshot.clean, snapshot.options, snapshot.lineEnding);
       snapshots.set(path, {
         ...snapshot,
         state: snapshot.state.apply(transaction),
-        clean: rewriteImageMarkdown(snapshot.clean, path, source, renamed),
+        clean: rewriteImageMarkdown(baseline, path, source, renamed),
       });
       if (!wasScanned(path)) {
         needsSave.push(path);
@@ -327,22 +329,27 @@ function rememberCurrent(): void {
 }
 
 /** 编辑器已显示 path 的内容后，同步当前文档、未保存状态和批注。 */
-async function activate(path: string, dirty: boolean): Promise<void> {
+function activate(path: string, dirty: boolean): void {
   const store = useAppStore.getState();
   store.setFilePath(path);
   store.setDirty(dirty);
-  store.setActiveNoteId(null);
+  const editor = getEditor();
+  const saved = editor && annotationKey.getState(editor.state);
+  useAppStore.setState({ notes: saved?.notes ?? [], activeNoteId: saved?.activeId ?? null });
   store.setStatus("");
   // 搜索结果预览页盖在编辑区上，切换或打开文档后必须收起，否则看不到文档。
   store.setPreview(null);
-  await loadNotes();
+  void refreshNotes(path);
 }
+
+let openRequest = 0;
 
 /**
  * 打开文档：已在页签中时切换过去，保留其内容、撤销历史和未保存修改；否则读取文件并在当前页签右侧新开页签。
  * force 为真时从磁盘重新读取，丢弃该页签中的修改。
  */
 export async function openDocument(path: string, options: { force?: boolean } = {}): Promise<boolean> {
+  const request = ++openRequest;
   const store = useAppStore.getState();
   if (!options.force && path === store.filePath) {
     return true;
@@ -354,11 +361,15 @@ export async function openDocument(path: string, options: { force?: boolean } = 
     // 图片相对路径在渲染时解析，需先切换基准目录再替换内容。
     setDocumentDirectory(parentDirectory(path));
     restoreDocument(snapshot);
-    await activate(path, existing.dirty);
+    activate(path, existing.dirty);
     return true;
   }
   try {
     const markdown = await readText(path);
+    // 网络共享上的较早读取可能最后完成，不能覆盖用户最后选择的页签。
+    if (request !== openRequest) {
+      return false;
+    }
     rememberCurrent();
     setDocumentDirectory(parentDirectory(path));
     loadMarkdown(markdown);
@@ -366,10 +377,12 @@ export async function openDocument(path: string, options: { force?: boolean } = 
     if (!existing) {
       store.openTab(path);
     }
-    await activate(path, false);
+    activate(path, false);
     return true;
   } catch (error) {
-    store.setStatus(errorText(error));
+    if (request === openRequest) {
+      store.setStatus(errorText(error));
+    }
     return false;
   }
 }
@@ -409,7 +422,7 @@ export async function closeTab(path: string): Promise<boolean> {
   loadMarkdown("");
   store.setFilePath(null);
   store.setDirty(false);
-  store.setNotes([]);
+  useAppStore.setState({ notes: [], activeNoteId: null, notesLoading: false });
   store.setHeadings([]);
   return true;
 }
@@ -455,7 +468,7 @@ async function saveCurrentDocument(): Promise<boolean> {
     const current = useAppStore.getState();
     // 保存期间可能继续输入或切换页签，只将确实写入的那个版本标为已保存。
     if (current.filePath === path && getEditor()?.state.doc === savedDocument) {
-      markClean();
+      markClean(markdown);
       store.setDirty(false);
     } else if (current.filePath !== path) {
       const snapshot = snapshots.get(path);
@@ -484,74 +497,140 @@ export async function ensureSaved(): Promise<boolean> {
   return saveDocument();
 }
 
-function pushNotesToEditor(notes: Note[], activeId: string | null): void {
-  const editor = getEditor();
-  if (!editor) {
-    return;
-  }
-  const transaction = setAnnotationMeta(editor.state, { notes, activeId });
-  editor.view.dispatch(transaction);
-}
+// 同一文档的读写按发起顺序完成，避免旧列表覆盖刚保存的修改。
+const noteTasks = new Map<string, Promise<void>>();
+const pendingNoteReads = new Set<string>();
+const pendingNoteWrites = new Set<Promise<void>>();
 
-export async function loadNotes(): Promise<void> {
-  const store = useAppStore.getState();
-  if (!store.filePath) {
-    store.setNotes([]);
-    pushNotesToEditor([], null);
-    return;
-  }
+async function queueNoteTask(path: string, task: () => Promise<void>): Promise<void> {
+  const previous = noteTasks.get(path) ?? Promise.resolve();
+  const next = previous.then(task, task);
+  noteTasks.set(path, next);
   try {
-    const result = await docflow<{ notes: Note[] }>(["notes", "list", "--source", store.filePath]);
-    store.setNotes(result.notes);
-    pushNotesToEditor(result.notes, store.activeNoteId);
+    await next;
+  } finally {
+    if (noteTasks.get(path) === next) {
+      noteTasks.delete(path);
+    }
+  }
+}
+
+/** 记录已提交的写入，包括还在等首次读取完成的批注。 */
+async function writeNote(task: (path: string) => Promise<void>): Promise<void> {
+  const path = useAppStore.getState().filePath;
+  if (!path) {
+    return;
+  }
+  const saving = queueNoteTask(path, () => task(path));
+  pendingNoteWrites.add(saving);
+  try {
+    await saving;
   } catch (error) {
-    store.setNotes([]);
-    pushNotesToEditor([], null);
-    store.setStatus(`批注读取失败：${errorText(error)}`);
+    useAppStore.getState().setStatus(`「${fileName(path)}」批注写入失败：${errorText(error)}`);
+    throw error;
+  } finally {
+    pendingNoteWrites.delete(saving);
   }
 }
 
+/** 关闭窗口或替换 sidecar 前等候已发起的写入，失败时保留窗口和错误提示。 */
+export async function finishNoteWrites(): Promise<boolean> {
+  try {
+    while (pendingNoteWrites.size > 0) {
+      await Promise.all(pendingNoteWrites);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 只更新请求所属的编辑现场，后台页签的批注随快照恢复。 */
+function changeNotes(path: string, update: (notes: Note[]) => Note[], selected?: string | null): void {
+  const active = useAppStore.getState().filePath === path;
+  const editor = active ? getEditor() : null;
+  const snapshot = snapshots.get(path);
+  const state = editor?.state ?? snapshot?.state;
+  const previous = state && annotationKey.getState(state);
+  if (!previous || !state) {
+    return;
+  }
+  const notes = update(previous.notes);
+  const requested = selected === undefined ? previous.activeId : selected;
+  const activeId = notes.some((note) => note.id === requested) ? requested : null;
+  if (previous.notes === notes && previous.activeId === activeId) {
+    return;
+  }
+  const transaction = setAnnotationMeta(state, { notes, activeId });
+  if (editor) {
+    editor.view.dispatch(transaction);
+    useAppStore.setState({ notes, activeNoteId: activeId });
+  } else if (snapshot) {
+    snapshots.set(path, { ...snapshot, state: state.apply(transaction) });
+  }
+}
+
+/** 后台刷新共享批注库；内容相同时保留页签的锚点和装饰。 */
+async function refreshNotes(path: string): Promise<void> {
+  useAppStore.setState({ notesLoading: true });
+  if (pendingNoteReads.has(path)) {
+    return;
+  }
+  pendingNoteReads.add(path);
+  try {
+    await queueNoteTask(path, async () => {
+      const { notes } = await requestNotes<{ notes: Note[] }>("list", path);
+      changeNotes(path, (previous) => {
+        const unchanged = previous.length === notes.length && previous.every((note, index) => {
+          const other = notes[index];
+          return note.id === other.id && note.body === other.body && note.quote === other.quote
+            && note.prefix === other.prefix && note.suffix === other.suffix;
+        });
+        return unchanged ? previous : notes;
+      });
+    });
+  } catch (error) {
+    if (useAppStore.getState().filePath === path) {
+      useAppStore.getState().setStatus(`批注读取失败：${errorText(error)}`);
+    }
+  } finally {
+    pendingNoteReads.delete(path);
+    if (useAppStore.getState().filePath === path) {
+      useAppStore.setState({ notesLoading: false });
+    }
+  }
+}
+
+/** 把选区批注写入发起操作的文档，收到提交结果后才显示为已保存。 */
 export async function addNote(anchor: NoteAnchor, body: string): Promise<void> {
-  const store = useAppStore.getState();
-  if (!store.filePath) {
-    return;
-  }
-  const payload = { ...anchor, body };
-  const result = await docflow<{ note: Note }>(["notes", "add", "--source", store.filePath], { input: payload });
-  const notes = [...useAppStore.getState().notes, result.note];
-  store.setNotes(notes);
-  store.setActiveNoteId(result.note.id);
-  pushNotesToEditor(notes, result.note.id);
+  await writeNote(async (path) => {
+    const { note } = await requestNotes<{ note: Note }>("add", path, { ...anchor, body });
+    changeNotes(path, (notes) => [...notes, note], note.id);
+  });
 }
 
+/** 修改指定批注的内容，保留原有文本锚点。 */
 export async function updateNote(id: string, body: string): Promise<void> {
-  const store = useAppStore.getState();
-  if (!store.filePath) {
-    return;
-  }
-  await docflow(["notes", "update", "--source", store.filePath, "--id", id], { input: { body } });
-  const notes = useAppStore.getState().notes.map((note) => (note.id === id ? { ...note, body } : note));
-  store.setNotes(notes);
-  pushNotesToEditor(notes, store.activeNoteId);
+  await writeNote(async (path) => {
+    await requestNotes("update", path, { body }, id);
+    changeNotes(path, (notes) => notes.map((note) => note.id === id ? { ...note, body } : note));
+  });
 }
 
+/** 从所属文档删除批注并移除对应的高亮。 */
 export async function deleteNote(id: string): Promise<void> {
-  const store = useAppStore.getState();
-  if (!store.filePath) {
-    return;
-  }
-  await docflow(["notes", "delete", "--source", store.filePath, "--id", id]);
-  const notes = useAppStore.getState().notes.filter((note) => note.id !== id);
-  store.setNotes(notes);
-  const activeId = store.activeNoteId === id ? null : store.activeNoteId;
-  store.setActiveNoteId(activeId);
-  pushNotesToEditor(notes, activeId);
+  await writeNote(async (path) => {
+    await requestNotes("delete", path, undefined, id);
+    changeNotes(path, (notes) => notes.filter((note) => note.id !== id));
+  });
 }
 
+/** 同步正文高亮与侧栏选中的批注。 */
 export function selectNote(id: string | null): void {
-  const store = useAppStore.getState();
-  store.setActiveNoteId(id);
-  pushNotesToEditor(store.notes, id);
+  const path = useAppStore.getState().filePath;
+  if (path) {
+    changeNotes(path, (notes) => notes, id);
+  }
 }
 
 // ---------------------------------------------------------------------------

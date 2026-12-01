@@ -5,19 +5,83 @@
 //! 2. 与编辑器同目录的 `DocumentCraft-cli.exe`（`scripts/build-sidecar.ps1` 的产物）；
 //! 3. 开发时仓库内的 `.venv` Python，以 `-m documentcraft` 运行 `core/src/` 下的源码。
 //!
-//! 每次调用启动一个进程，参数走命令行，较大的输入经标准输入传 JSON。
+//! 批注通过同一子进程的逐行 JSON 请求处理，其他调用各自启动进程。
 //! `docflow_run` 返回标准输出的最后一行 JSON；`docflow_stream` 把每一行 JSON 依次推给前端，
 //! 供 Copilot 逐字显示回答。
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 /// 进行中的 sidecar 进程，按前端给的任务 id 记录，供取消使用。
 #[derive(Default)]
 pub struct Jobs(Arc<Mutex<HashMap<String, Child>>>);
+
+/// 复用单文件 sidecar，避免每次批注操作都解包 Pandoc、ffmpeg 等随包资源。
+#[derive(Default)]
+pub struct NotesService(Arc<Mutex<Option<NotesWorker>>>);
+
+struct NotesWorker {
+    child: Child,
+    output: BufReader<ChildStdout>,
+}
+
+impl NotesWorker {
+    fn start() -> Result<Self, String> {
+        let mut command = docflow_command()?;
+        command.arg("notes-serve");
+        command.env_remove(API_KEY_ENV);
+        command.stdin(Stdio::piped());
+        command.stdout(Stdio::piped());
+        hide_console(&mut command);
+        let mut child = command.spawn().map_err(|error| format!("无法启动批注服务：{error}"))?;
+        let output = child.stdout.take().ok_or("无法读取批注服务输出。")?;
+        Ok(Self { child, output: BufReader::new(output) })
+    }
+
+    /// 串行完成一问一答，收到数据库提交后的响应才向界面报告成功。
+    fn request(&mut self, request: &serde_json::Value) -> Result<String, String> {
+        let input = self.child.stdin.as_mut().ok_or("批注服务已关闭。")?;
+        let mut message = serde_json::to_vec(request).map_err(|error| error.to_string())?;
+        message.push(b'\n');
+        input.write_all(&message).map_err(|error| format!("批注请求写入失败：{error}"))?;
+        let mut response = String::new();
+        let size = self.output.read_line(&mut response).map_err(|error| format!("批注结果读取失败：{error}"))?;
+        if size == 0 {
+            return Err("批注服务已退出，请确认编辑器与 sidecar 版本一致。".to_string());
+        }
+        Ok(response)
+    }
+}
+
+impl Drop for NotesWorker {
+    fn drop(&mut self) {
+        // 关闭输入让 Python 自行退出，单文件启动器可随之清理解包目录。
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+
+/// 在后台处理批注。管道中断后仅对下一次请求重启，避免重复提交新增批注。
+#[tauri::command]
+pub async fn notes_request(service: tauri::State<'_, NotesService>, request: serde_json::Value) -> Result<String, String> {
+    let service = service.0.clone();
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        let mut slot = service.lock().map_err(|_| "批注服务不可用。")?;
+        let worker = match slot.as_mut() {
+            Some(worker) => worker,
+            None => slot.insert(NotesWorker::start()?),
+        };
+        let response = worker.request(&request);
+        if response.is_err() {
+            slot.take();
+        }
+        response
+    });
+    task.await.map_err(|error| error.to_string())?
+}
 
 const DOCFLOW_ENV: &str = "DOCUMENTCRAFT_DOCFLOW";
 const SIDECAR_NAME: &str = "DocumentCraft-cli.exe";
@@ -244,9 +308,21 @@ fn kill_process_tree(pid: u32) {
 
 /// 返回进行中的 docflow 任务数。安装更新会替换 sidecar，任务未结束时前端据此拒绝安装。
 #[tauri::command]
-pub fn docflow_active(jobs: tauri::State<'_, Jobs>) -> Result<usize, String> {
-    let table = jobs.0.lock().map_err(|_| "任务表不可用。".to_string())?;
-    Ok(table.len())
+pub async fn docflow_active(jobs: tauri::State<'_, Jobs>, notes: tauri::State<'_, NotesService>) -> Result<usize, String> {
+    let active = jobs.0.lock().map_err(|_| "任务表不可用。".to_string())?.len();
+    let service = notes.0.clone();
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        match service.try_lock() {
+            Ok(mut slot) => {
+                // 安装更新前释放空闲进程持有的 EXE。
+                slot.take();
+                Ok(active)
+            }
+            Err(std::sync::TryLockError::WouldBlock) => Ok(active + 1),
+            Err(_) => Err("批注服务不可用。".to_string()),
+        }
+    });
+    task.await.map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]

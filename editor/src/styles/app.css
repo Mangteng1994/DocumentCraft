@@ -796,6 +796,19 @@ textarea {
   border-color: var(--dc-color-accent);
 }
 
+.dc-note-target {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dc-space-sm);
+  border: none;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
 .dc-note-quote {
   margin: 0;
   padding: 0 0 0 var(--dc-space-md);

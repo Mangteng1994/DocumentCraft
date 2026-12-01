@@ -11,7 +11,7 @@ from .converter import convert
 from .templates import ConversionError
 
 # sidecar 子命令始终输出 JSON。md-to-word 为兼容既有脚本，仅在 --json 时输出 JSON。
-EDITOR_COMMANDS = {"notes", "share", "illustrate", "assistant", "ai", "chat", "compress"}
+EDITOR_COMMANDS = {"notes", "share", "illustrate", "assistant", "ai", "chat", "compress", "notes-serve"}
 
 
 def _read_payload() -> dict:
@@ -44,6 +44,7 @@ def _build_parser() -> argparse.ArgumentParser:
     notes.add_argument("action", choices=("list", "add", "update", "delete"))
     notes.add_argument("--source", required=True, type=Path)
     notes.add_argument("--id", default="")
+    commands.add_parser("notes-serve", help="通过标准输入输出逐行处理编辑器批注请求")
 
     share = commands.add_parser("share", help="将 Markdown 与批注打成 ZIP")
     share.add_argument("--source", required=True, type=Path)
@@ -74,6 +75,39 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_notes(action: str, source: Path, note_id: str, payload: dict) -> dict:
+    """单次 CLI 和常驻进程共用相同的批注读写入口。"""
+    if action == "list":
+        return editor_api.list_notes(source)
+    if action == "add":
+        return editor_api.add_note(source, payload)
+    if action == "update":
+        return editor_api.update_note(source, note_id, payload)
+    if action == "delete":
+        return editor_api.delete_note(source, note_id)
+    raise ConversionError("未知的批注操作。")
+
+
+def _serve_notes() -> None:
+    """每个输入行对应一个响应，编辑器关闭管道时退出。"""
+    for line in sys.stdin.buffer:
+        try:
+            request = json.loads(line)
+            if not isinstance(request, dict):
+                raise ConversionError("批注请求必须是对象。")
+            payload = request.get("payload", {})
+            if not isinstance(payload, dict):
+                raise ConversionError("批注内容必须是对象。")
+            source = Path(request["source"])
+            note_id = request.get("id", "")
+            if not isinstance(note_id, str):
+                raise ConversionError("批注编号必须是文本。")
+            report = _run_notes(request["action"], source, note_id, payload)
+        except (ConversionError, OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+            report = {"status": "error", "message": str(error)}
+        _print_json(report)
+
+
 def _run_editor_command(args: argparse.Namespace) -> dict:
     """执行阅读编辑器 sidecar 子命令。"""
     if args.command == "chat":
@@ -81,13 +115,10 @@ def _run_editor_command(args: argparse.Namespace) -> dict:
     if args.command == "compress":
         return media_compress.compress_office_media(args.source, _read_payload(), _print_json)
     if args.command == "notes":
-        if args.action == "list":
-            return editor_api.list_notes(args.source)
-        if args.action == "add":
-            return editor_api.add_note(args.source, _read_payload())
-        if args.action == "update":
-            return editor_api.update_note(args.source, args.id, _read_payload())
-        return editor_api.delete_note(args.source, args.id)
+        payload = {}
+        if args.action in ("add", "update"):
+            payload = _read_payload()
+        return _run_notes(args.action, args.source, args.id, payload)
     if args.command == "share":
         return editor_api.share_package(args.source, args.output)
     if args.command == "illustrate":
@@ -142,6 +173,9 @@ def main(argv: list[str] | None = None) -> int:
     """处理命令行参数并返回可供脚本判断的退出状态。"""
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.command == "notes-serve":
+        _serve_notes()
+        return 0
     editor_command = args.command in EDITOR_COMMANDS
     json_output = editor_command or args.json
     try:

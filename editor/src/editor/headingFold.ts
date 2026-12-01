@@ -33,16 +33,23 @@ export interface FoldRange {
 
 /** 按文档顺序列出所有顶层标题及其收拢范围；标题后没有内容时 from 等于 to。 */
 export function computeFoldRanges(doc: PMNode): FoldRange[] {
-  const headings: { pos: number; end: number; level: number }[] = [];
+  const ranges: FoldRange[] = [];
+  const ancestors: { level: number; range: FoldRange }[] = [];
   doc.forEach((node, offset) => {
-    if (node.type.name === "heading") {
-      headings.push({ pos: offset, end: offset + node.nodeSize, level: Number(node.attrs.level) || 1 });
+    if (node.type.name !== "heading") {
+      return;
     }
+    const level = Number(node.attrs.level) || 1;
+    // 每个标题只进出栈一次，载入长文档时无需为每个标题复制后续标题列表。
+    while (ancestors.length && ancestors[ancestors.length - 1].level >= level) {
+      const closed = ancestors.pop()!;
+      closed.range.to = offset;
+    }
+    const range = { heading: offset, from: offset + node.nodeSize, to: doc.content.size };
+    ranges.push(range);
+    ancestors.push({ level, range });
   });
-  return headings.map((heading, index) => {
-    const next = headings.slice(index + 1).find((candidate) => candidate.level <= heading.level);
-    return { heading: heading.pos, from: heading.end, to: next ? next.pos : doc.content.size };
-  });
+  return ranges;
 }
 
 /** 把旧位置映射到新文档；对应的标题被删除或不再是顶层标题时返回 null。 */

@@ -6,6 +6,7 @@
  */
 
 import type { Editor } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { TextSelection } from "@tiptap/pm/state";
 import { parseMarkdown, serializeMarkdown } from "@vmark/utils/markdownPipeline";
@@ -27,9 +28,9 @@ let current: Editor | null = null;
 // 与 VMark 相同：管线只处理 LF 文本，保存时还原原文的换行符与硬换行写法。
 let documentLineEnding: LineEnding = "unknown";
 let documentOptions: MarkdownPipelineOptions = PIPELINE_OPTIONS;
-// 载入或保存时的序列化结果。编辑器在载入后可能自行规范文档（如空文件补一个空段落）并触发更新事件，
-// 与此基线比较可以避免只是打开文件就被标为「未保存」。
-let cleanMarkdown = "";
+// 刚载入时直接记录不可变文档；需要比较或改写基线时才生成 Markdown。
+let clean: PMNode | string = "";
+const outlines = new WeakMap<PMNode, HeadingItem[]>();
 
 export function setEditor(editor: Editor | null): void {
   if (current !== editor) {
@@ -76,7 +77,7 @@ export interface DocumentSnapshot {
   state: EditorState;
   lineEnding: LineEnding;
   options: MarkdownPipelineOptions;
-  clean: string;
+  clean: PMNode | string;
   viewport: DocumentViewport;
 }
 
@@ -90,7 +91,7 @@ export function snapshotDocument(): DocumentSnapshot | null {
     state: editor.state,
     lineEnding: documentLineEnding,
     options: documentOptions,
-    clean: cleanMarkdown,
+    clean,
     viewport: captureDocumentViewport(editor.view),
   };
 }
@@ -104,32 +105,41 @@ export function restoreDocument(snapshot: DocumentSnapshot): void {
   stopRestoringDocumentViewport();
   documentLineEnding = snapshot.lineEnding;
   documentOptions = snapshot.options;
-  cleanMarkdown = snapshot.clean;
+  clean = snapshot.clean;
   editor.view.updateState(snapshot.state);
   syncWordCounts(editor);
   restoreDocumentViewport(editor.view, snapshot.viewport);
 }
 
 /** 把当前内容记为未修改的基线。载入文档和保存成功后调用。 */
-export function markClean(): void {
-  cleanMarkdown = currentMarkdown();
+export function markClean(markdown?: string): void {
+  clean = markdown ?? current?.state.doc ?? "";
 }
 
 /** 当前内容与基线不同。 */
 export function differsFromClean(): boolean {
-  return currentMarkdown() !== cleanMarkdown;
+  if (clean === current?.state.doc) {
+    return false;
+  }
+  clean = baselineMarkdown(clean, documentOptions, documentLineEnding);
+  return currentMarkdown() !== clean;
 }
 
-export function currentMarkdown(): string {
-  const editor = current;
-  if (!editor) {
-    return "";
+/** 将不可变文档按所属页签的格式序列化；已经保存过的基线直接复用字符串。 */
+export function baselineMarkdown(value: PMNode | string, options: MarkdownPipelineOptions, lineEnding: LineEnding): string {
+  if (typeof value === "string") {
+    return value;
   }
-  const markdown = serializeMarkdown(editor.schema, editor.state.doc, documentOptions);
-  if (documentLineEnding === "crlf") {
+  const markdown = serializeMarkdown(value.type.schema, value, options);
+  if (lineEnding === "crlf") {
     return markdown.replace(/\n/g, "\r\n");
   }
   return markdown;
+}
+
+/** 按当前页签原有的换行格式导出编辑内容。 */
+export function currentMarkdown(): string {
+  return baselineMarkdown(current?.state.doc ?? "", documentOptions, documentLineEnding);
 }
 
 /**
@@ -137,8 +147,13 @@ export function currentMarkdown(): string {
  * 与 VMark 大纲树（buildHeadingTree）的数据结构保持一致。
  */
 export function extractDocumentHeadings(editor: Editor): HeadingItem[] {
+  const doc = editor.state.doc;
+  const cached = outlines.get(doc);
+  if (cached) {
+    return cached;
+  }
   const headings: HeadingItem[] = [];
-  editor.state.doc.descendants((node, pos) => {
+  doc.descendants((node, pos) => {
     if (node.type.name !== "heading") {
       return true;
     }
@@ -148,6 +163,7 @@ export function extractDocumentHeadings(editor: Editor): HeadingItem[] {
     }
     return false;
   });
+  outlines.set(doc, headings);
   return headings;
 }
 
@@ -164,10 +180,21 @@ export function revealPosition(position: number, end?: number): void {
   const selection = TextSelection.create(doc, anchor, head);
   const transaction = editor.state.tr.setSelection(selection);
   editor.view.dispatch(transaction);
-  const target = editor.view.domAtPos(anchor);
+  const target = editor.view.domAtPos(anchor, 1);
   const element = target.node instanceof HTMLElement ? target.node : target.node.parentElement;
-  element?.scrollIntoView({ block: "center", behavior: "smooth" });
+  for (let parent = element; parent; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) {
+      parent.open = true;
+    }
+  }
   editor.view.focus();
+  const container = editor.view.dom.closest<HTMLElement>(".dc-editor-scroll");
+  if (container) {
+    // 长段落可能跨越多个屏幕，按原文首字符所在行滚动，避免定位到段落中点。
+    const line = editor.view.coordsAtPos(anchor, 1);
+    const viewportTop = container.getBoundingClientRect().top + container.clientTop;
+    container.scrollTop += (line.top + line.bottom - container.clientHeight) / 2 - viewportTop;
+  }
 }
 
 /** 定位到第一个包含指定文字的文本块，用于从 Copilot 来源跳回原文。 */

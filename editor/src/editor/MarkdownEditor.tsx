@@ -2,7 +2,7 @@
  * 所见即所得 Markdown 编辑区。
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { createExtensions } from "./extensions";
@@ -19,6 +19,7 @@ const OUTLINE_DELAY_MS = 150;
 const SELECTION_DELAY_MS = 250;
 
 export function MarkdownEditor() {
+  const [extensions] = useState(createExtensions);
   const filePath = useAppStore((state) => state.filePath);
   const outlineTimer = useRef<number | undefined>(undefined);
   const outlinedDocument = useRef<Editor["state"]["doc"] | null>(null);
@@ -35,7 +36,7 @@ export function MarkdownEditor() {
   }
 
   const editor = useEditor({
-    extensions: createExtensions(),
+    extensions,
     editorProps: {
       attributes: {
         class: "dc-document",
@@ -109,7 +110,7 @@ export function MarkdownEditor() {
     },
     onUpdate: () => {
       const store = useAppStore.getState();
-      // 已是未保存状态时无需再比较；首次变化才序列化一次，排除载入后编辑器自行规范文档造成的更新。
+      // 首次变化时才比较规范化后的内容，连续输入时复用未保存状态。
       if (!store.dirty && !differsFromClean()) {
         return;
       }

@@ -96,6 +96,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(docflow::Jobs::default())
+        .manage(docflow::NotesService::default())
         .manage(std::sync::Arc::new(textindex::SearchIndex::default()))
         .invoke_handler(tauri::generate_handler![
             workspace::list_tree,
@@ -126,6 +127,7 @@ pub fn run() {
             settings::load_settings,
             settings::save_settings,
             docflow::docflow_run,
+            docflow::notes_request,
             docflow::docflow_stream,
             docflow::docflow_cancel,
             docflow::docflow_active,
