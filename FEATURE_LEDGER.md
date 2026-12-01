@@ -6,7 +6,7 @@
 
 ## Must
 
-**2026-12-01 打包（DC-038，Must，已打包）**　Windows x64 0.4.6 安装包包含 DC-033 与 DC-054 修订。Python sidecar 已重建，TypeScript、Vite、MSVC Release 和 NSIS 构建通过。安装包文件版本与产品版本均为 0.4.6，大小 117.45 MiB。已从安装包中读取并核对编辑器、sidecar 与内置模板，校验值见 `out/release/build-0.4.6.json`。0.4.6 自动更新签名已生成，安装包及版本已通过项目公钥校验。本轮未执行安装验收，未发布。
+**2026-12-01 打包（DC-038，Must，已发布）**　Windows x64 0.4.6 安装包包含 DC-033 与 DC-054 修订。Python sidecar 已重建，TypeScript、Vite、MSVC Release 和 NSIS 构建通过。安装包文件版本与产品版本均为 0.4.6，大小 117.45 MiB。已从安装包中读取并核对编辑器、sidecar 与内置模板，校验值见 `out/release/build-0.4.6.json`。自动更新签名已通过项目公钥校验，GitHub Release 已发布并核对安装包哈希与更新清单。本轮未执行安装验收。
 
 **2026-11-30 修订（Must，本机原生窗口已验收）**
 
