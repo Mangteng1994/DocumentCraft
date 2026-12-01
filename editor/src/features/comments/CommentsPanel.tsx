@@ -129,7 +129,7 @@ export function CommentsPanel() {
     }
     const anchor = anchorFromSelection(editor.state);
     if (!anchor) {
-      show("请先在同一段内选中要批注的文字。", "warning");
+      show("请先在正文中连续选中要批注的文字。", "warning");
       return;
     }
     startDraft(anchor);

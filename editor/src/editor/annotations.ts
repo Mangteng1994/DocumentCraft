@@ -135,14 +135,29 @@ export function locateNote(doc: PMNode, anchor: NoteAnchor, blocks = collectText
   return null;
 }
 
-/** 从当前选区生成批注锚点。选区需在同一文本块内且含有文字。 */
+/** 按正文顺序取选区中第一段有效文字，正向和反向拖选生成相同的锚点。 */
 export function anchorFromSelection(state: EditorState): NoteAnchor | null {
-  const { from, to, $from, $to } = state.selection;
-  if (from === to || $from.parent !== $to.parent || !$from.parent.isTextblock) {
+  const { from, to, ranges } = state.selection;
+  if (from === to || ranges.length !== 1) {
     return null;
   }
-  const blockStart = $from.start();
-  const block = textblockText($from.parent, blockStart);
+  let anchor: NoteAnchor | null = null;
+  state.doc.nodesBetween(from, to, (node, position) => {
+    if (anchor) {
+      return false;
+    }
+    if (!node.isTextblock) {
+      return true;
+    }
+    const block = textblockText(node, position + 1);
+    anchor = anchorInBlock(block, from, to);
+    return false;
+  });
+  return anchor;
+}
+
+/** 仅摘取文本块与选区的交集，前后文仍从完整文本块取得。 */
+function anchorInBlock(block: TextblockText, from: number, to: number): NoteAnchor | null {
   const startIndex = block.positions.findIndex((position) => position >= from);
   if (startIndex === -1) {
     return null;

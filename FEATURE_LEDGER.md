@@ -6,6 +6,8 @@
 
 ## Must
 
+**DC-033 跨段选区（Must，已实现）**　右键或侧栏添加批注时，以文档顺序中首个选到有效文字的段落为锚点，摘录和跳转范围取该段实际选中的文字。反向拖选遵循相同规则。实现见 `annotations.ts`、`CommentsPanel.tsx`。TypeScript 静态检查通过，未测试。
+
 **2026-12-01 打包（DC-038，Must，已发布）**　Windows x64 0.4.6 安装包包含 DC-033 与 DC-054 修订。Python sidecar 已重建，TypeScript、Vite、MSVC Release 和 NSIS 构建通过。安装包文件版本与产品版本均为 0.4.6，大小 117.45 MiB。已从安装包中读取并核对编辑器、sidecar 与内置模板，校验值见 `out/release/build-0.4.6.json`。自动更新签名已通过项目公钥校验，GitHub Release 已发布并核对安装包哈希与更新清单。本轮未执行安装验收。
 
 **2026-11-30 修订（Must，本机原生窗口已验收）**
