@@ -6,13 +6,15 @@
 
 ## Must
 
+**0.4.9 修订发布（DC-001、DC-038）**　用户确认试用通过。GitHub Release 使用相同的 Windows x64 试用包，更新签名、公网自动更新清单和安装包 SHA-256 已核对。标签 `v0.4.9` 指向提交 `32ab7de`。已安装 0.4.9 的用户可手动覆盖安装。
+
 **DC-038 本地安装包的 Windows 加载器（Must，已修复并重新打包）**　本地试用包与正式包通过同一 MSVC 入口构建；从安装包提取的编辑器不依赖 WebView2Loader.dll 和 libunwind.dll，随包转换组件包含 SVG 双格式修改。实现见 `scripts/bundle-editor.ps1` 和 `editor/src-tauri/build.rs`。已从 0.4.9 试用包提取编辑器，核对 PE 导入表及转换组件、模板哈希；安装和启动未测试。
 
 **DC-001 SVG 双格式导出（Must，已实现，用户确认本轮试用通过）**　同一张图在 DOCX 中嵌入 SVG 原图与 PNG 预览，独立图使用模板图片样式，连续图片可共用图名。预览在系统临时目录生成，输出到共享盘时无需在共享子目录写入预览。实现见 `core/src/documentcraft/converter.py` 和 `svg_images.py`。Python 语法检查及 Windows x64 打包通过，安装包中的转换组件和模板已核对。本轮未执行自动化导出测试。
 
 **DC-001 SVG 图片导出（Must，已实现并发布）**　MD 转 Word 时由随包组件在临时目录内将本地 SVG 转为 PNG。独立 SVG 沿用模板图片样式，并参与已有的连续图片与图名识别。转换只替换交给 Pandoc 的临时图片路径，原 Markdown 和 SVG 保持原样。Windows 安装包运行时无需另外安装 `rsvg-convert`。实现见 `core/src/documentcraft/converter.py`、`core/pyproject.toml` 和 `scripts/build-sidecar.ps1`。Python 语法检查通过，0.4.9 安装包包含渲染器与许可证，未运行 Word 导出测试。
 
-**0.4.9 发布（DC-001、DC-038）**　2026-12-03 发布 Windows x64 安装包。版本标签 `v0.4.9` 对应提交 `7257cd9`。TypeScript、Vite、MSVC Release 和 NSIS 构建通过。已核对安装包内置文件、更新签名、GitHub 安装包 SHA-256 和公开的 `latest.json`。
+**0.4.9 首次发布（DC-001、DC-038）**　2026-12-03 发布 Windows x64 安装包。首次发布包由提交 `7257cd9` 构建。TypeScript、Vite、MSVC Release 和 NSIS 构建通过。已核对安装包内置文件、更新签名、GitHub 安装包 SHA-256 和公开的 `latest.json`。
 
 **DC-021 连续图片共用图名（Must，已验收）**　MD 转 Word 时，连续两张及以上的独立图片逐张成段，应用模板图片样式，对齐由模板决定。紧随末图的单行文字可作为整组图名，仅应用一次模板图名样式。保留已识别的单图题注和紧邻表格的题注。实现见 `core/src/documentcraft/captions.py`，沿用 `templates.py` 的图片和图名样式映射。Python 语法检查通过，用户在 0.4.8 本地试用中确认连续图片导出通过。
 
