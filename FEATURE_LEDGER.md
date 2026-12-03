@@ -6,6 +6,10 @@
 
 ## Must
 
+**DC-038 本地安装包的 Windows 加载器（Must，已修复并重新打包）**　本地试用包与正式包通过同一 MSVC 入口构建；从安装包提取的编辑器不依赖 WebView2Loader.dll 和 libunwind.dll，随包转换组件包含 SVG 双格式修改。实现见 `scripts/bundle-editor.ps1` 和 `editor/src-tauri/build.rs`。已从 0.4.9 试用包提取编辑器，核对 PE 导入表及转换组件、模板哈希；安装和启动未测试。
+
+**DC-001 SVG 双格式导出（Must，已实现，用户确认本轮试用通过）**　同一张图在 DOCX 中嵌入 SVG 原图与 PNG 预览，独立图使用模板图片样式，连续图片可共用图名。预览在系统临时目录生成，输出到共享盘时无需在共享子目录写入预览。实现见 `core/src/documentcraft/converter.py` 和 `svg_images.py`。Python 语法检查及 Windows x64 打包通过，安装包中的转换组件和模板已核对。本轮未执行自动化导出测试。
+
 **DC-001 SVG 图片导出（Must，已实现并发布）**　MD 转 Word 时由随包组件在临时目录内将本地 SVG 转为 PNG。独立 SVG 沿用模板图片样式，并参与已有的连续图片与图名识别。转换只替换交给 Pandoc 的临时图片路径，原 Markdown 和 SVG 保持原样。Windows 安装包运行时无需另外安装 `rsvg-convert`。实现见 `core/src/documentcraft/converter.py`、`core/pyproject.toml` 和 `scripts/build-sidecar.ps1`。Python 语法检查通过，0.4.9 安装包包含渲染器与许可证，未运行 Word 导出测试。
 
 **0.4.9 发布（DC-001、DC-038）**　2026-12-03 发布 Windows x64 安装包。版本标签 `v0.4.9` 对应提交 `7257cd9`。TypeScript、Vite、MSVC Release 和 NSIS 构建通过。已核对安装包内置文件、更新签名、GitHub 安装包 SHA-256 和公开的 `latest.json`。

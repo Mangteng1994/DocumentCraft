@@ -250,7 +250,7 @@ class ConversionTests(unittest.TestCase):
         ).encode("utf-8")
         svg.write_bytes(svg_bytes)
         markdown = (
-            "![SVG 替代文字](assets/路线%20示意.svg){width=4cm}\n\n"
+            '![SVG 替代文字](assets/路线%20示意.svg "路线图"){width=4cm}\n\n'
             "![PNG 替代文字](assets/sample%20image.png){width=4cm}\n\n"
             "路线与现场对照\n"
         ).encode("utf-8")
@@ -267,6 +267,17 @@ class ConversionTests(unittest.TestCase):
         captions = [paragraph.text for paragraph in document.paragraphs if paragraph.style.name == "图名"]
         self.assertEqual([paragraph.style.name for paragraph in figures], ["图片", "图片"])
         self.assertEqual(captions, ["路线与现场对照"])
+        vector_blip = figures[0]._p.xpath(".//a:blip")[0]
+        preview = document.part.related_parts[vector_blip.get(qn("r:embed"))]
+        self.assertEqual(preview.content_type, "image/png")
+        svg_tag = "{http://schemas.microsoft.com/office/drawing/2016/SVG/main}svgBlip"
+        vector = vector_blip.find(".//" + svg_tag)
+        self.assertIsNotNone(vector)
+        original = document.part.related_parts[vector.get(qn("r:embed"))]
+        self.assertEqual(original.content_type, "image/svg+xml")
+        self.assertEqual(original.blob, svg_bytes)
+        self.assertEqual(figures[0]._p.xpath(".//wp:docPr/@title"), ["路线图"])
+        self.assertIsNone(figures[1]._p.find(".//" + svg_tag))
         self.assertEqual(source.read_bytes(), markdown)
         self.assertEqual(svg.read_bytes(), svg_bytes)
 

@@ -8,7 +8,7 @@ import sys
 from collections.abc import Iterator
 from hashlib import sha256
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Literal
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
@@ -20,6 +20,7 @@ from lxml.etree import XMLSyntaxError
 
 from .captions import normalize_captions
 from .review_notes import ReviewNote, mark_paragraphs, write_notes
+from .svg_images import SvgDrawing, embed_svg_images, prepare_preview
 from .templates import (
     ConversionError,
     apply_template_styles,
@@ -126,20 +127,6 @@ def check_images(ast: bytes, directory: Path) -> dict[str, Path]:
     return svg_sources
 
 
-def _rasterize_svg(source: Path, output: Path, reference: str) -> None:
-    """通过随包 SVG 渲染器生成透明 PNG，相对资源仍从 SVG 所在目录读取。"""
-    try:
-        from resvg_py import svg_to_bytes
-    except ImportError as error:
-        raise ConversionError("当前运行环境缺少内置 SVG 转换组件。") from error
-
-    try:
-        png = svg_to_bytes(svg_path=str(source), resources_dir=str(source.parent))
-        output.write_bytes(png)
-    except (OSError, ValueError) as error:
-        raise ConversionError(f"无法转换 SVG 图片：{reference}\n{error}") from error
-
-
 def _pandoc_file_target(path: Path) -> str:
     """生成 Pandoc 可读取的本地文件地址，兼容 Unicode 与共享目录上的临时文件。"""
     target = str(path)
@@ -150,24 +137,52 @@ def _pandoc_file_target(path: Path) -> str:
     return target.replace("%", "%25")
 
 
-def _prepare_svg_images(ast: bytes, svg_sources: dict[str, Path], staging: Path) -> bytes:
-    """仅替换导出用 AST 的 SVG 路径，保留尺寸、替代文字与题注结构。"""
+def _prepare_svg_images(
+    ast: bytes, svg_sources: dict[str, Path], staging: Path,
+) -> tuple[bytes, dict[str, SvgDrawing]]:
+    """先让 Pandoc 用 PNG 排版，用临时标题定位每次引用以回填 SVG 原图。"""
+    drawings: dict[str, SvgDrawing] = {}
+    if not svg_sources:
+        return ast, drawings
     document = json.loads(ast)
-    replacements: dict[Path, str] = {}
+    previews: dict[Path, Path] = {}
     for image in _image_nodes(document):
         target = image["c"][2]
         reference = target[0]
         path = svg_sources.get(reference)
         if path is None:
             continue
-        if path not in replacements:
-            output = staging / f"svg-{len(replacements) + 1}.png"
-            _rasterize_svg(path, output, reference)
-            replacements[path] = _pandoc_file_target(output)
-        target[0] = replacements[path]
-    if not replacements:
-        return ast
-    return json.dumps(document, ensure_ascii=False).encode("utf-8")
+        if path not in previews:
+            snapshot = staging / f"svg-{len(previews) + 1}.svg"
+            previews[path] = prepare_preview(path, reference, snapshot)
+        preview = previews[path]
+        marker = "DocumentCraftSVG-" + uuid4().hex
+        drawings[marker] = SvgDrawing(preview.with_suffix(".svg"), reference, target[1])
+        target[0] = _pandoc_file_target(preview)
+        target[1] = marker
+    return json.dumps(document, ensure_ascii=False).encode("utf-8"), drawings
+
+
+def _publish_docx(staged: Path, output: Path, overwrite: bool) -> None:
+    """将完成的文档复制到目标目录的同级临时文件，再一次性发布。"""
+    pending = None
+    try:
+        with NamedTemporaryFile(dir=output.parent, prefix=".documentcraft-", suffix=".docx", delete=False) as file:
+            pending = Path(file.name)
+            with staged.open("rb") as source:
+                shutil.copyfileobj(source, file)
+        if overwrite:
+            os.replace(pending, output)
+        elif os.name == "nt":
+            # Windows 的 rename 在目标已存在时失败，避免覆盖并发生成的文档。
+            pending.rename(output)
+        else:
+            os.link(pending, output)
+    except FileExistsError as error:
+        raise ConversionError(f"输出路径已存在：{output}。") from error
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
 
 
 def open_docx(path: Path):
@@ -272,11 +287,11 @@ def convert(
         ast, marked = mark_paragraphs(ast, notes, prefix)
     ast = normalize_captions(ast, annotation_prefix=prefix)
 
-    # 临时结果与目标位于同一文件系统，便于成功后一次性发布。
-    with TemporaryDirectory(prefix=".documentcraft-", dir=output.parent) as directory:
+    # 在系统临时目录完成转换，网络共享的子目录可能没有继承写入权限。
+    with TemporaryDirectory(prefix="documentcraft-") as directory:
         staging = Path(directory)
         staged = staging / "result.docx"
-        export_ast = _prepare_svg_images(ast, svg_sources, staging) if svg_sources else ast
+        export_ast, drawings = _prepare_svg_images(ast, svg_sources, staging)
         run_pandoc(
             executable, source.parent,
             "--from", "json", "--to", "docx",
@@ -287,6 +302,8 @@ def convert(
         generated = open_docx(staged)
         styles_changed = apply_template_styles(master, generated)
         footnotes_repaired = repair_generated_footnotes(generated)
+        if drawings:
+            embed_svg_images(generated, drawings)
         if anchor is not None:
             try:
                 insert_content(master, generated, anchor)
@@ -297,7 +314,7 @@ def convert(
             except (KeyError, ValueError, XMLSyntaxError) as error:
                 raise ConversionError(f"无法将正文合并到完整模板\n{error}") from error
             open_docx(staged)
-        elif footnotes_repaired or styles_changed or generate_toc or marked:
+        elif drawings or footnotes_repaired or styles_changed or generate_toc or marked:
             if generate_toc:
                 request_field_updates(generated)
             if marked:
@@ -305,15 +322,5 @@ def convert(
             generated.save(staged)
             open_docx(staged)
 
-        if overwrite:
-            os.replace(staged, output)
-        else:
-            try:
-                if os.name == "nt":
-                    # Windows 上 rename 遇到已存在的目标会失败。
-                    staged.rename(output)
-                else:
-                    os.link(staged, output)
-            except FileExistsError as error:
-                raise ConversionError(f"输出路径已存在：{output}。") from error
+        _publish_docx(staged, output, overwrite)
     return report
