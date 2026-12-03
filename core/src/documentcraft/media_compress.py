@@ -5,7 +5,7 @@ docx、pptx、xlsx 本质是 zip 包，媒体存放在 ``ppt/media/`` 等目录�
 
 1. 条目名、条目顺序和所有非媒体条目的内容不变，所以页面位置、裁剪、动画、视频封面引用不受影响；
 2. 媒体扩展名和像素 / 画面尺寸不变，不缩放、不改格式；
-3. 压缩结果不够小、尺寸校验不通过或遇到不认识的格式时保留原媒体。
+3. 压缩结果不够小、尺寸校验不通过或遇到不认识的格式时保留原媒体；用户选择移除音轨时不受体积门槛限制。
 
 视频由随包的 ffmpeg（独立进程）经 libx264 重编码，JPEG 用 Pillow 重编码并保留 EXIF、ICC、DPI，
 PNG 用 oxipng 无损优化，JPEG 另有 MozJPEG 无损优化作为候选。
@@ -70,6 +70,7 @@ class CompressOptions:
 
     video: bool = True
     image: bool = True
+    remove_audio: bool = False
     crf: int = 23
     preset: str = "fast"
     jpeg_quality: int = 85
@@ -202,29 +203,34 @@ def compress_video(ffmpeg: str, source: Path, target: Path, work_dir: Path, opti
         "-noautorotate",
         "-i", str(source),
         # 显式选流，避免 data / tmcd 流导致 mp4 封装失败。
-        "-map", "0:v:0", "-map", "0:a?",
+        "-map", "0:v:0",
         "-c:v", "libx264", "-crf", str(options.crf), "-preset", options.preset,
         "-pix_fmt", "yuv420p",
         # 保留原始时间戳，不改变帧率和时长。
         "-fps_mode", "passthrough",
     ]
-    if info["audio_codec"] == "aac":
-        command += ["-c:a", "copy"]
+    if options.remove_audio:
+        command += ["-an"]
     else:
-        command += ["-c:a", "aac", "-b:a", "128k"]
+        command += ["-map", "0:a?"]
+        if info["audio_codec"] == "aac":
+            command += ["-c:a", "copy"]
+        else:
+            command += ["-c:a", "aac", "-b:a", "128k"]
     # 容器必须与原扩展名一致：[Content_Types].xml 按扩展名声明类型，.mov 写成 mp4 容器会与声明不符。
     container = "mov" if source.suffix.lower() == ".mov" else "mp4"
     command += ["-movflags", "+faststart", "-f", container, str(target)]
     failure = run_ffmpeg(command, info["duration"], work_dir, on_fraction)
     if failure:
         return failure
-    # 校验：显示尺寸必须与原视频一致，时长偏差在容忍范围内，音轨有无一致。
+    # 校验：显示尺寸和时长不变，音轨按用户选择保留或移除。
     output = probe_video(ffmpeg, target)
     if display_size(output) != display_size(info):
         return "校验失败：显示尺寸发生变化，保留原视频"
     if abs(output["duration"] - info["duration"]) > MAX_DURATION_DRIFT:
         return "校验失败：时长发生变化，保留原视频"
-    if bool(output["audio_codec"]) != bool(info["audio_codec"]):
+    expected_audio = bool(info["audio_codec"]) and not options.remove_audio
+    if bool(output["audio_codec"]) != expected_audio:
         return "校验失败：音轨发生变化，保留原视频"
     return None
 
@@ -390,7 +396,11 @@ def process_media_file(
         method = detail
     before = source.stat().st_size
     after = target.stat().st_size
-    if after > before * (1 - MIN_SAVING_RATIO):
+    # 用户明确要求移除音轨时，即使压缩收益不足也要保留移除结果。
+    audio_removal = False
+    if kind == "video" and options.remove_audio and ffmpeg is not None:
+        audio_removal = bool(probe_video(ffmpeg, source)["audio_codec"])
+    if not audio_removal and after > before * (1 - MIN_SAVING_RATIO):
         return None, f"节省不足 {MIN_SAVING_RATIO:.0%}，保留原文件", method
     return target, "replaced", method
 
@@ -457,6 +467,7 @@ def read_options(payload: dict) -> CompressOptions:
     options = CompressOptions()
     options.video = bool(payload.get("video", True))
     options.image = bool(payload.get("image", True))
+    options.remove_audio = bool(payload.get("remove_audio", False))
     crf = payload.get("crf", options.crf)
     if isinstance(crf, int) and 18 <= crf <= 32:
         options.crf = crf

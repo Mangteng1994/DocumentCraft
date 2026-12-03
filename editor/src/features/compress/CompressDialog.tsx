@@ -40,6 +40,7 @@ export function CompressDialog() {
   const source = useCompress((state) => state.source);
   const video = useCompress((state) => state.video);
   const image = useCompress((state) => state.image);
+  const removeAudio = useCompress((state) => state.removeAudio);
   const phase = useCompress((state) => state.phase);
   const overall = useCompress((state) => state.overall);
   const currentName = useCompress((state) => state.currentName);
@@ -53,6 +54,7 @@ export function CompressDialog() {
   const setSource = useCompress((state) => state.setSource);
   const setVideo = useCompress((state) => state.setVideo);
   const setImage = useCompress((state) => state.setImage);
+  const setRemoveAudio = useCompress((state) => state.setRemoveAudio);
   const start = useCompress((state) => state.start);
   const cancel = useCompress((state) => state.cancel);
   const reset = useCompress((state) => state.reset);
@@ -122,6 +124,11 @@ export function CompressDialog() {
           <input type="checkbox" checked={image} disabled={running} onChange={(event) => setImage(event.target.checked)} />
           图片（JPEG 与 PNG，像素尺寸不变）
         </label>
+        <label className="dc-check">
+          <input type="checkbox" checked={video && removeAudio} disabled={running || !video} onChange={(event) => setRemoveAudio(event.target.checked)} />
+          移除视频的所有音轨（包括声音和静音）
+        </label>
+        <p className="dc-field-hint">默认保留音轨。移除音轨可能使部分视频体积增加；处理失败的视频会保持原样。</p>
       </div>
 
       {running && (
@@ -141,7 +148,10 @@ export function CompressDialog() {
           {result.target ? (
             <>
               <p className="dc-dialog-text">
-                {formatSizeShort(result.before_bytes)} → {formatSizeShort(result.after_bytes)}，节省 {percent(1 - result.after_bytes / result.before_bytes)}；
+                {formatSizeShort(result.before_bytes)} → {formatSizeShort(result.after_bytes)}，
+                {result.after_bytes > result.before_bytes
+                  ? `增加 ${percent(result.after_bytes / result.before_bytes - 1)}`
+                  : `节省 ${percent(1 - result.after_bytes / result.before_bytes)}`}；
                 压缩 {result.replaced} 个媒体，保持原样 {result.kept} 个，用时 {Math.round(result.seconds)} 秒。
               </p>
               <p className="dc-field-hint" title={result.target}>

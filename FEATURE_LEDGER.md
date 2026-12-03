@@ -6,6 +6,8 @@
 
 ## Must
 
+**DC-073 音轨移除选项（Must，已实现）**　压缩视频时可选择移除所有音轨，默认保留；勾选后原本有音轨的视频即使节省不足 5% 也应用移除，处理失败或视频不支持时保留原视频。结果另存，原文件不变。实现见 `media_compress.py`、`compressStore.ts`、`CompressDialog.tsx`；未测试。
+
 **0.4.7 发布（DC-033、DC-038）**　Windows x64 安装包包含跨段批注选区改进。TypeScript、Vite、MSVC Release 和 NSIS 构建通过。已核对安装包内置资源、项目公钥签名、GitHub Release 资产哈希及自动更新清单。发布标签 `v0.4.7` 对应提交 `6fdb531`。跨段交互和安装流程未测试。
 
 **DC-033 跨段选区（Must，已实现）**　右键或侧栏添加批注时，以文档顺序中首个选到有效文字的段落为锚点，摘录和跳转范围取该段实际选中的文字。反向拖选遵循相同规则。实现见 `annotations.ts`、`CommentsPanel.tsx`。TypeScript 静态检查通过，未测试。

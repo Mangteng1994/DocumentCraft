@@ -52,6 +52,7 @@ interface CompressState {
   source: string;
   video: boolean;
   image: boolean;
+  removeAudio: boolean;
   phase: CompressPhase;
   job: string;
   /** 0 到 1，按媒体体积加权的总进度。 */
@@ -67,6 +68,7 @@ interface CompressState {
   setSource: (source: string) => void;
   setVideo: (value: boolean) => void;
   setImage: (value: boolean) => void;
+  setRemoveAudio: (value: boolean) => void;
   start: () => Promise<void>;
   cancel: () => Promise<void>;
   reset: () => void;
@@ -88,16 +90,18 @@ export const useCompress = create<CompressState>((set, get) => ({
   source: "",
   video: true,
   image: true,
+  removeAudio: false,
   phase: "idle",
   job: "",
   ...IDLE_PROGRESS,
   setSource: (source) => set({ source, phase: "idle", ...IDLE_PROGRESS }),
   setVideo: (video) => set({ video }),
   setImage: (image) => set({ image }),
-  reset: () => set({ phase: "idle", job: "", ...IDLE_PROGRESS }),
+  setRemoveAudio: (removeAudio) => set({ removeAudio }),
+  reset: () => set({ phase: "idle", job: "", removeAudio: false, ...IDLE_PROGRESS }),
 
   start: async () => {
-    const { source, video, image, phase } = get();
+    const { source, video, image, removeAudio, phase } = get();
     if (phase === "running" || !source || (!video && !image)) {
       return;
     }
@@ -124,7 +128,7 @@ export const useCompress = create<CompressState>((set, get) => ({
       setStatus(`正在压缩文档媒体：${Math.round(get().overall * 100)}%`);
     };
     try {
-      const handle = docflowStream(["compress", "--source", source], onLine, { input: { video, image } });
+      const handle = docflowStream(["compress", "--source", source], onLine, { input: { video, image, remove_audio: video && removeAudio } });
       set({ job: handle.job });
       const result = (await handle.done) as CompressResult;
       set({ phase: "done", job: "", result, overall: 1 });
