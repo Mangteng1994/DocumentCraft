@@ -6,9 +6,11 @@
 
 ## Must
 
-**DC-021 连续图片共用图名（Must，已实现）**　MD 转 Word 时，连续两张及以上的独立图片逐张成段，应用模板图片样式，对齐由模板决定。紧随末图的单行文字可作为整组图名，仅应用一次模板图名样式。保留已识别的单图题注和紧邻表格的题注。实现见 `core/src/documentcraft/captions.py`，沿用 `templates.py` 的图片和图名样式映射。Python 语法检查通过，未测试。
+**DC-021 连续图片共用图名（Must，已验收）**　MD 转 Word 时，连续两张及以上的独立图片逐张成段，应用模板图片样式，对齐由模板决定。紧随末图的单行文字可作为整组图名，仅应用一次模板图名样式。保留已识别的单图题注和紧邻表格的题注。实现见 `core/src/documentcraft/captions.py`，沿用 `templates.py` 的图片和图名样式映射。Python 语法检查通过，用户在 0.4.8 本地试用中确认连续图片导出通过。
 
-**DC-063 更新日志（Must，已实现）**　「设置 → 关于与更新」点击「更新日志」打开应用内窗口，读取 GitHub 正式版本说明，优先显示当前版本，可切换版本。读取失败时可重试或打开 GitHub 版本列表。实现见 `UpdateSettings.tsx`、`ReleaseNotesDialog.tsx`、`markdownRender.ts`、`app.css` 和 `capabilities/default.json`。TypeScript 静态检查通过，未测试。
+**DC-063 更新日志（Must，已验收）**　「设置 → 关于与更新」点击「更新日志」打开应用内窗口，读取 GitHub 正式版本说明，优先显示当前版本，可切换版本。读取失败时可重试或打开 GitHub 版本列表。实现见 `UpdateSettings.tsx`、`ReleaseNotesDialog.tsx`、`markdownRender.ts`、`app.css` 和 `capabilities/default.json`。TypeScript 静态检查通过，用户在 0.4.8 本地试用中确认更新日志通过。
+
+**0.4.8 发布（DC-021、DC-063、DC-038）**　2026-12-03 发布 Windows x64 安装包。发布标签 `v0.4.8` 对应提交 `2cdf774`，安装包与用户试用文件的 SHA-256 一致。更新签名经项目公钥校验，安装包和公开自动更新清单均已核对。
 
 **DC-089 五彩标题大纲（Must，已实现）**　「设置 → 文件」在五彩文件大纲（DC-068，界面名称由「五彩文档大纲」改为「五彩文件大纲」以区分）下方新增「五彩标题大纲」复选框，默认勾选；启用时旁边有「配置」按钮，配置窗口按 H1～H6 各一行：色块、HEX（#RRGGBB）与大纲效果预览，可恢复默认，保存时校验 HEX，取消或 Esc 放弃修改且不关闭设置窗口；取消勾选只停用着色、保留颜色。启用后左侧「大纲」中 H1～H6 标记为对应颜色的浅底标签，子标题列表左侧有父标题颜色的细引导线，当前章节行底色带该级别的浅色；标题文字保持正文色，不做整行彩色背景。默认色与文件大纲同一莫兰迪色系，H1～H6 依次为红 `#B97C7C`、橙 `#C89A73`、黄 `#B3A46E`、绿 `#87A28A`、蓝 `#7B93AC`、紫 `#9C8BB4`（其中四色直接复用文件颜色）；两个大纲交互方式一致，但颜色含义不同（文件类型与标题级别），不共用同一份配置。混色比例为设计令牌，浅色与深色主题各有取值，标记文字混入正文色保证可读。实现见 `settings/schema.ts` 的 `colorfulHeadings`、`normalizeColorfulHeadings`，`styles/tokens.ts` 的 `headingLevelColorDefaults`，`tokens.css` 的 `--dc-mix-outline-*`、`--dc-size-outline-guide`，`features/settings/ColorfulHeadingSettings.tsx`、`FilesSettings.tsx`、`ColorfulOutlineSettings.tsx`，`sidebar/OutlineView.tsx`、`styles/app.css`，用户说明 `editor/docs/USER_GUIDE.md`。未测试（用户未要求，未执行类型检查与界面验收）。
 
