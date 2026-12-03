@@ -1,5 +1,5 @@
 /**
- * 五彩文档大纲（DC-068）：目录树按扩展名给文件着色。
+ * 五彩文件大纲（DC-068，原名五彩文档大纲）：目录树按扩展名给文件着色。
  *
  * 设置页只有一个复选框；勾选后弹出配置窗口，之后可用「配置」按钮再次打开。
  * 配置窗口编辑的是草稿，点「保存」才写入设置，「取消」或 Esc 放弃修改。
@@ -35,8 +35,8 @@ function emptyDraft(): RuleDraft {
   return { key: nextDraftKey, extensionsText: "", colorText: fallbackColor };
 }
 
-/** HEX 输入允许省略 #，保存时补齐并转大写。 */
-function normalizeHex(text: string): string {
+/** HEX 输入允许省略 #，保存时补齐并转大写。五彩标题大纲配置共用。 */
+export function normalizeHex(text: string): string {
   const trimmed = text.trim();
   const withHash = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
   return withHash.toUpperCase();
@@ -101,7 +101,7 @@ function ColorfulOutlineDialog({ onClose }: { onClose: () => void }) {
   // 渲染到 body 并加标记：设置窗口据此在 Esc 时只关闭这个配置窗口，而不是连同设置窗口一起关闭。
   return createPortal(
     <div data-settings-subdialog>
-      <Dialog title="五彩文档大纲配置" onClose={onClose} footer={footer}>
+      <Dialog title="五彩文件大纲配置" onClose={onClose} footer={footer}>
         <p className="dc-dialog-text">
           每条规则把若干扩展名映射到一种颜色，多个扩展名用逗号分隔。颜色用 HEX（#RRGGBB）表示，可直接输入或点色块选取。
         </p>
@@ -171,8 +171,8 @@ export function ColorfulOutlineSettings() {
   return (
     <>
       <SettingItem
-        name="五彩文档大纲"
-        description="勾选后目录树按扩展名给文件的图标和名称着色。非 Markdown 文件需开启「显示所有文件」才会出现在目录树中。"
+        name="五彩文件大纲"
+        description="勾选后文件树按扩展名给文件的图标和名称着色。非 Markdown 文件需开启「显示所有文件」才会出现在文件树中。"
       >
         {enabled && (
           <button type="button" className="dc-button" onClick={() => setConfigOpen(true)}>

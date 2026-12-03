@@ -6,6 +6,8 @@
 
 ## Must
 
+**DC-089 五彩标题大纲（Must，已实现）**　「设置 → 文件」在五彩文件大纲（DC-068，界面名称由「五彩文档大纲」改为「五彩文件大纲」以区分）下方新增「五彩标题大纲」复选框，默认勾选；启用时旁边有「配置」按钮，配置窗口按 H1～H6 各一行：色块、HEX（#RRGGBB）与大纲效果预览，可恢复默认，保存时校验 HEX，取消或 Esc 放弃修改且不关闭设置窗口；取消勾选只停用着色、保留颜色。启用后左侧「大纲」中 H1～H6 标记为对应颜色的浅底标签，子标题列表左侧有父标题颜色的细引导线，当前章节行底色带该级别的浅色；标题文字保持正文色，不做整行彩色背景。默认色与文件大纲同一莫兰迪色系，H1～H6 依次为红 `#B97C7C`、橙 `#C89A73`、黄 `#B3A46E`、绿 `#87A28A`、蓝 `#7B93AC`、紫 `#9C8BB4`（其中四色直接复用文件颜色）；两个大纲交互方式一致，但颜色含义不同（文件类型与标题级别），不共用同一份配置。混色比例为设计令牌，浅色与深色主题各有取值，标记文字混入正文色保证可读。实现见 `settings/schema.ts` 的 `colorfulHeadings`、`normalizeColorfulHeadings`，`styles/tokens.ts` 的 `headingLevelColorDefaults`，`tokens.css` 的 `--dc-mix-outline-*`、`--dc-size-outline-guide`，`features/settings/ColorfulHeadingSettings.tsx`、`FilesSettings.tsx`、`ColorfulOutlineSettings.tsx`，`sidebar/OutlineView.tsx`、`styles/app.css`，用户说明 `editor/docs/USER_GUIDE.md`。未测试（用户未要求，未执行类型检查与界面验收）。
+
 **DC-073 音轨移除选项（Must，已实现）**　压缩视频时可选择移除所有音轨，默认保留；勾选后原本有音轨的视频即使节省不足 5% 也应用移除，处理失败或视频不支持时保留原视频。结果另存，原文件不变。实现见 `media_compress.py`、`compressStore.ts`、`CompressDialog.tsx`；未测试。
 
 **DC-087 重启恢复编辑会话（Must，已实现）**　重新打开软件后，恢复上次的工作区、Markdown 页签顺序与活动页签、正文阅读位置、左栏选中的视图、各工作区文件树展开状态和各文档大纲折叠状态。活动文档不可读时，尝试打开其余页签。实现见 `editorSession.ts`、`documentActions.ts`、`App.tsx`、`MarkdownEditor.tsx`、`documentViewport.ts`、`store.ts`、`OutlineView.tsx` 与 `updaterStore.ts`。TypeScript 静态检查通过，未测试。

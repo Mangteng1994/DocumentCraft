@@ -714,6 +714,75 @@ textarea {
   text-overflow: ellipsis;
 }
 
+/* 五彩标题大纲（DC-089）：级别色来自用户设置（HEX），经 .dc-outline 上的行内 --dc-outline-color-1～6 传入。
+   只给小面积元素着色（H 标记、当前行浅底、章节引导线），标题文字保持正文色，避免整栏花哨难读。
+   引导线画在子标题列表左侧，颜色取父标题的级别色，对齐父行折叠箭头的中线；总缩进仍为 --dc-indent-outline。 */
+.dc-outline.is-colorful .dc-outline-item[data-level="1"] {
+  --dc-outline-level-color: var(--dc-outline-color-1);
+}
+
+.dc-outline.is-colorful .dc-outline-item[data-level="2"] {
+  --dc-outline-level-color: var(--dc-outline-color-2);
+}
+
+.dc-outline.is-colorful .dc-outline-item[data-level="3"] {
+  --dc-outline-level-color: var(--dc-outline-color-3);
+}
+
+.dc-outline.is-colorful .dc-outline-item[data-level="4"] {
+  --dc-outline-level-color: var(--dc-outline-color-4);
+}
+
+.dc-outline.is-colorful .dc-outline-item[data-level="5"] {
+  --dc-outline-level-color: var(--dc-outline-color-5);
+}
+
+.dc-outline.is-colorful .dc-outline-item[data-level="6"] {
+  --dc-outline-level-color: var(--dc-outline-color-6);
+}
+
+.dc-outline.is-colorful .dc-outline-children {
+  margin-left: calc(var(--dc-indent-tree) / 2);
+  padding-left: calc(var(--dc-indent-outline) - var(--dc-indent-tree) / 2 - var(--dc-size-outline-guide));
+  border-left: var(--dc-size-outline-guide) solid
+    color-mix(in srgb, var(--dc-outline-level-color) var(--dc-mix-outline-guide), transparent);
+}
+
+.dc-outline.is-colorful .dc-outline-row.is-active {
+  background: color-mix(in srgb, var(--dc-outline-level-color) var(--dc-mix-outline-active), transparent);
+}
+
+.dc-outline.is-colorful .dc-outline-level,
+.dc-heading-color-preview .dc-outline-level {
+  padding: 0 var(--dc-space-xs);
+  border-radius: var(--dc-radius-sm);
+  background: color-mix(in srgb, var(--dc-outline-level-color) var(--dc-mix-outline-chip), transparent);
+  color: color-mix(in srgb, var(--dc-outline-level-color) var(--dc-mix-outline-ink), var(--dc-color-ink));
+  font-weight: var(--dc-font-weight-bold);
+  line-height: var(--dc-line-height-ui);
+}
+
+/* 五彩标题大纲配置：色块、HEX、大纲效果预览一行一个级别。 */
+.dc-heading-color-rule {
+  display: grid;
+  grid-template-columns: var(--dc-size-control) var(--dc-size-hex-input) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--dc-space-sm);
+}
+
+.dc-heading-color-rule .dc-input.is-invalid {
+  border-color: var(--dc-color-danger);
+}
+
+.dc-heading-color-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--dc-space-sm);
+  min-width: 0;
+  color: var(--dc-color-ink);
+  font-size: var(--dc-font-size-md);
+}
+
 /* ---------- 右侧栏 ---------- */
 
 .dc-panel {

@@ -34,6 +34,20 @@ export const fileTypeColorDefaults = {
 } as const;
 
 /**
+ * 五彩标题大纲（DC-089）的默认配色：H1～H6 依次为红、橙、黄、绿、蓝、紫的莫兰迪色。
+ * 与 fileTypeColorDefaults 同一色系（H1、H2、H4、H5 直接复用文件颜色），两个大纲放在一起时色调一致。
+ * 这些值写入设置作为默认值，用户可在「设置 → 文件 → 五彩标题大纲」中改成任意 HEX。
+ */
+export const headingLevelColorDefaults = [
+  fileTypeColorDefaults.pdf,
+  fileTypeColorDefaults.powerpoint,
+  "#B3A46E",
+  fileTypeColorDefaults.excel,
+  fileTypeColorDefaults.word,
+  "#9C8BB4",
+] as const;
+
+/**
  * 科研配图令牌。
  *
  * 配图会插入 Word、WPS 并打印，固定白底，不跟随界面主题。尺寸以印刷点（pt）为单位，

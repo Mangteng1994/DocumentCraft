@@ -52,6 +52,12 @@
   --dc-color-alert-caution: #e93147;
   --dc-color-chat-user: #f2f2f2;
   --dc-color-scrollbar: rgba(0, 0, 0, 0.15);
+  /* 五彩标题大纲（DC-089）：级别色（来自设置）与底色、正文色的混合比例。
+     文字混入正文色，浅色主题下加深、深色主题下提亮，保证小字号的 H1～H6 标记可读。 */
+  --dc-mix-outline-chip: 16%;               /* H1～H6 标记的底色 */
+  --dc-mix-outline-ink: 70%;                /* H1～H6 标记的文字 */
+  --dc-mix-outline-active: 12%;             /* 当前章节行的底色 */
+  --dc-mix-outline-guide: 45%;              /* 子标题左侧的章节引导线 */
 
   /* 字体：Obsidian 使用系统界面字体，中文回退到微软雅黑 */
   --dc-font-ui: "Segoe UI", -apple-system, "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
@@ -167,7 +173,8 @@
   --dc-size-image-popover: 360px;           /* 图片路径浮窗宽度（DC-079） */
   --dc-size-image-popover-max-height: min(var(--dc-size-popover-max-height), calc(100dvh - 2 * var(--dc-space-md)));
   --dc-size-hotkey: 140px;
-  --dc-size-hex-input: 96px;                 /* 五彩文档大纲配置中 HEX 输入框的宽度 */
+  --dc-size-hex-input: 96px;                 /* 五彩文件大纲、五彩标题大纲配置中 HEX 输入框的宽度 */
+  --dc-size-outline-guide: 1px;              /* 五彩标题大纲的章节引导线宽度（DC-089） */
   --dc-size-props-label: 88px;               /* 属性窗口左侧名称列的宽度 */
   --dc-size-preview-count: 48px;             /* 预览页「3 / 12」命中计数的最小宽度 */
   --dc-size-document-search-input-min: 120px;
@@ -254,6 +261,9 @@
   --dc-color-alert-caution: #fb464c;
   --dc-color-chat-user: #2a2a2a;
   --dc-color-scrollbar: rgba(255, 255, 255, 0.15);
+  --dc-mix-outline-chip: 24%;
+  --dc-mix-outline-active: 18%;
+  --dc-mix-outline-guide: 50%;
 
   --dc-shadow-dialog: 0 10px 40px rgba(0, 0, 0, 0.5);
   --dc-shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.45);

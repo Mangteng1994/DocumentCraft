@@ -5,7 +5,7 @@
  * 旧版本缺少的字段自动补齐。AI 连接设置由 docflow 单独保存，不在这里。
  */
 
-import { fileTypeColorDefaults } from "../styles/tokens";
+import { fileTypeColorDefaults, headingLevelColorDefaults } from "../styles/tokens";
 
 export type ThemeMode = "system" | "light" | "dark";
 export type TemplateMode = "auto" | "style" | "full";
@@ -94,6 +94,11 @@ export interface Settings {
     enabled: boolean;
     rules: FileColorRule[];
   };
+  /** 五彩标题大纲（DC-089）：开启后左侧大纲按标题级别着色。colors 依次为 H1～H6 的 HEX，固定 6 项。 */
+  colorfulHeadings: {
+    enabled: boolean;
+    colors: string[];
+  };
   copilot: {
     /** 工作区内的 Copilot 文件夹，对话记录和命令分别存于其下的 copilot-conversations/、copilot-custom-prompts/。 */
     folder: string;
@@ -156,6 +161,14 @@ export function defaultFileColorRules(): FileColorRule[] {
   ];
 }
 
+/** 标题级别数（H1～H6），也是五彩标题大纲颜色列表的长度。 */
+export const HEADING_LEVEL_COUNT = 6;
+
+/** 五彩标题大纲的默认颜色，取自设计令牌中的莫兰迪色。 */
+export function defaultHeadingLevelColors(): string[] {
+  return [...headingLevelColorDefaults];
+}
+
 /**
  * 把用户输入的扩展名文本拆成规则使用的列表。
  *
@@ -187,6 +200,7 @@ export const DEFAULT_SETTINGS: Settings = {
   editor: { fontSize: EDITOR_FONT_SIZE_DEFAULT, width: "standard", margin: "medium", lineHeight: "standard", fontFamily: "sans", headingNumbers: false },
   hotkeys: defaultHotkeys(),
   colorfulOutline: { enabled: false, rules: defaultFileColorRules() },
+  colorfulHeadings: { enabled: true, colors: defaultHeadingLevelColors() },
   copilot: {
     folder: "copilot",
     autoAttachActiveNote: true,
@@ -268,6 +282,29 @@ function normalizeColorfulOutline(saved: unknown): Settings["colorfulOutline"] {
   return { enabled, rules };
 }
 
+/**
+ * 读取保存的五彩标题大纲设置。
+ *
+ * 从未保存过时默认开启。颜色按级别逐项校验，缺项或不是 #RRGGBB 的级别回退到该级别的默认色，
+ * 多余的项丢弃，保证始终是 6 个合法 HEX。
+ */
+function normalizeColorfulHeadings(saved: unknown): Settings["colorfulHeadings"] {
+  const defaults = DEFAULT_SETTINGS.colorfulHeadings;
+  if (!isRecord(saved)) {
+    return { enabled: defaults.enabled, colors: defaultHeadingLevelColors() };
+  }
+  const enabled = typeof saved.enabled === "boolean" ? saved.enabled : defaults.enabled;
+  const savedColors = Array.isArray(saved.colors) ? saved.colors : [];
+  const colors = defaultHeadingLevelColors().map((fallback, level) => {
+    const value: unknown = savedColors[level];
+    if (typeof value === "string" && HEX_COLOR.test(value)) {
+      return value.toUpperCase();
+    }
+    return fallback;
+  });
+  return { enabled, colors };
+}
+
 /** 0.2.4 的搜索默认快捷键。设置文件会整体保存快捷键，旧默认值需要迁移到 Ctrl+F。 */
 const LEGACY_SEARCH_HOTKEY = "Ctrl+Shift+F";
 
@@ -309,6 +346,7 @@ export function normalizeSettings(saved: unknown): Settings {
     editor,
     hotkeys,
     colorfulOutline: normalizeColorfulOutline(root.colorfulOutline),
+    colorfulHeadings: normalizeColorfulHeadings(root.colorfulHeadings),
     copilot: mergeSection(DEFAULT_SETTINGS.copilot, root.copilot),
     wordExport: mergeSection(DEFAULT_SETTINGS.wordExport, root.wordExport),
     figure: mergeSection(DEFAULT_SETTINGS.figure, root.figure),

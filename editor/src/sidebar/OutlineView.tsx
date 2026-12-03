@@ -96,7 +96,8 @@ const OutlineItem = memo(function OutlineItem({
   const numberLabel = numberLabels ? numberLabels[node.index] : null;
 
   return (
-    <li className="dc-outline-item">
+    // data-level 供五彩标题大纲（DC-089）取级别色：标记、当前行底色与子标题引导线都按它着色。
+    <li className="dc-outline-item" data-level={node.level}>
       <div
         role="treeitem"
         tabIndex={0}
@@ -159,6 +160,7 @@ export function OutlineView() {
   const filePath = useAppStore((state) => state.filePath);
   const headingNumbers = useSettings((state) => state.settings.editor.headingNumbers);
   const updateEditor = useSettings((state) => state.update);
+  const colorfulHeadings = useSettings((state) => state.settings.colorfulHeadings);
   const [query, setQuery] = useState("");
   const collapsed = useAppStore((state) => state.outlineCollapsedByPath.get(state.filePath ?? "") ?? EMPTY_OUTLINE_COLLAPSE);
   const location = useAppStore((state) => state.outlineLocation);
@@ -223,6 +225,19 @@ export function OutlineView() {
     revealPosition(node.line + 1);
   }, []);
 
+  // 五彩标题大纲（DC-089）：各级颜色来自用户设置（HEX），经 --dc-outline-color-1～6 传给样式。
+  const outlineStyle = useMemo(() => {
+    if (!colorfulHeadings.enabled) {
+      return undefined;
+    }
+    const variables: Record<string, string> = {};
+    for (const [level, color] of colorfulHeadings.colors.entries()) {
+      variables[`--dc-outline-color-${level + 1}`] = color;
+    }
+    return variables as React.CSSProperties;
+  }, [colorfulHeadings]);
+  const outlineClassName = colorfulHeadings.enabled ? "dc-outline is-colorful" : "dc-outline";
+
   if (!filePath) {
     return <div className="dc-sidebar-empty">打开文档后显示大纲。</div>;
   }
@@ -231,7 +246,7 @@ export function OutlineView() {
   }
 
   return (
-    <div className="dc-outline" role="complementary" aria-label="文档大纲">
+    <div className={outlineClassName} style={outlineStyle} role="complementary" aria-label="文档大纲">
       <div className="dc-outline-filter">
         <Search size={iconSize.sm} className="dc-outline-filter-icon" aria-hidden="true" />
         <input

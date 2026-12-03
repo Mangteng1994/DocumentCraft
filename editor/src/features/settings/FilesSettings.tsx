@@ -1,9 +1,11 @@
 /**
- * 文件：目录树显示范围与五彩文档大纲。
+ * 文件：目录树显示范围、五彩文件大纲（DC-068）与五彩标题大纲（DC-089）。
+ * 两个五彩设置相邻排列，交互方式和默认色系一致。
  */
 
 import { refreshTree } from "../../documentActions";
 import { useSettings } from "../../settings/settingsStore";
+import { ColorfulHeadingSettings } from "./ColorfulHeadingSettings";
 import { ColorfulOutlineSettings } from "./ColorfulOutlineSettings";
 import { SettingItem, Toggle } from "./SettingsModal";
 
@@ -26,6 +28,7 @@ export function FilesSettings() {
         <Toggle label="显示所有文件" checked={showAllFiles} onChange={handleChange} />
       </SettingItem>
       <ColorfulOutlineSettings />
+      <ColorfulHeadingSettings />
     </>
   );
 }
