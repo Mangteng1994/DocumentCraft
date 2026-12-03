@@ -2,8 +2,10 @@
  * 设置 → 关于与更新（DC-063）：当前版本、手动检查、自动检查与自动下载开关、新版本说明和安装。
  */
 
+import { useState } from "react";
 import { useSettings } from "../../settings/settingsStore";
 import { SettingItem, Toggle } from "../settings/SettingsModal";
+import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
 import { checkForUpdate, downloadProgressText, downloadUpdate, installUpdate, useUpdate } from "./updaterStore";
 
 function formatCheckedAt(timestamp: number): string {
@@ -14,6 +16,7 @@ function formatCheckedAt(timestamp: number): string {
 }
 
 export function UpdateSettings() {
+  const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const phase = useUpdate((state) => state.phase);
   const currentVersion = useUpdate((state) => state.currentVersion);
   const newVersion = useUpdate((state) => state.newVersion);
@@ -80,6 +83,10 @@ export function UpdateSettings() {
       >
         <Toggle label="自动下载更新" checked={autoDownload} onChange={(value) => update("update", { autoDownload: value })} />
       </SettingItem>
+      <button type="button" className="dc-button dc-release-notes-trigger" aria-haspopup="dialog" onClick={() => setShowReleaseNotes(true)}>
+        更新日志
+      </button>
+      {showReleaseNotes && <ReleaseNotesDialog currentVersion={currentVersion} onClose={() => setShowReleaseNotes(false)} />}
     </>
   );
 }

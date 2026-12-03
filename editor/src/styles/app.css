@@ -289,6 +289,10 @@ textarea {
   white-space: pre-wrap;
 }
 
+.dc-release-notes-trigger {
+  align-self: flex-start;
+}
+
 /* 状态栏工作区切换（DC-056） */
 .dc-workspace-switcher {
   position: relative;
@@ -1737,6 +1741,44 @@ textarea {
   gap: var(--dc-space-sm);
   padding: var(--dc-space-lg) var(--dc-space-xl);
   border-top: var(--dc-border);
+}
+
+.dc-dialog.dc-release-notes {
+  width: calc(100% - 2 * var(--dc-space-xl));
+  max-width: var(--dc-size-settings);
+  max-height: calc(100dvh - 2 * var(--dc-space-xl));
+  padding: 0;
+  color: var(--dc-color-ink);
+}
+
+.dc-release-notes:not([open]) {
+  display: none;
+}
+
+.dc-release-notes::backdrop {
+  background: var(--dc-color-overlay);
+}
+
+.dc-release-notes > :is(header, footer) {
+  flex-shrink: 0;
+}
+
+.dc-release-notes-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-md);
+}
+
+.dc-release-notes-version.dc-input {
+  width: auto;
+  max-width: 100%;
+}
+
+.dc-release-notes-markdown.dc-document {
+  min-height: 0;
+  font-size: var(--dc-font-size-ui);
+  line-height: var(--dc-line-height-ui);
 }
 
 .dc-field {
