@@ -238,6 +238,38 @@ class ConversionTests(unittest.TestCase):
         self.assertIn("目录", document.element.body.xpath(".//w:sdt//w:t/text()"))
         self.assertEqual(document.settings.element.xpath("./w:updateFields/@w:val"), ["true"])
 
+    def test_svg_and_png_share_caption_and_use_image_style(self):
+        source, template, output = make_fixture(self.directory, "")
+        output_directory = self.directory / "导出 目录"
+        output_directory.mkdir()
+        output = output_directory / output.name
+        svg = source.parent / "assets" / "路线 示意.svg"
+        svg_bytes = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="48">'
+            '<rect width="160" height="48" fill="blue"/></svg>'
+        ).encode("utf-8")
+        svg.write_bytes(svg_bytes)
+        markdown = (
+            "![SVG 替代文字](assets/路线%20示意.svg){width=4cm}\n\n"
+            "![PNG 替代文字](assets/sample%20image.png){width=4cm}\n\n"
+            "路线与现场对照\n"
+        ).encode("utf-8")
+        source.write_bytes(markdown)
+        reference = Document(template)
+        for name in ("图片", "图名"):
+            reference.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+        reference.save(template)
+
+        self.cli(source, template, output)
+
+        document = Document(output)
+        figures = [paragraph for paragraph in document.paragraphs if paragraph._p.xpath(".//w:drawing")]
+        captions = [paragraph.text for paragraph in document.paragraphs if paragraph.style.name == "图名"]
+        self.assertEqual([paragraph.style.name for paragraph in figures], ["图片", "图片"])
+        self.assertEqual(captions, ["路线与现场对照"])
+        self.assertEqual(source.read_bytes(), markdown)
+        self.assertEqual(svg.read_bytes(), svg_bytes)
+
     def test_preflight_and_invalid_image(self):
         source, template, output = make_fixture(self.directory, "")
         self.assertEqual(self.cli(source, template, output, "--check")["status"], "checked")

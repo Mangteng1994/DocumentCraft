@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -31,6 +32,7 @@ from .templates import (
 
 TemplateMode = Literal["auto", "style", "full"]
 MARKDOWN_FORMAT = "markdown-raw_html-raw_tex-raw_attribute"
+SVG_EXTENSIONS = {".svg", ".svgz"}
 CHINESE_LANGUAGES = {
     "zh": "zh-Hans",
     "zh-cn": "zh-Hans-CN",
@@ -77,33 +79,95 @@ def find_pandoc() -> str | Path:
     return executable
 
 
-def check_images(ast: bytes, directory: Path) -> None:
-    """从 AST 收集图片路径问题，以 Markdown 所在目录解析相对路径。"""
-    pending = [json.loads(ast)]
-    problems = set()
+def _image_nodes(document: dict) -> Iterator[dict]:
+    """找到 Pandoc AST 中的图片，包括图块、脚注和表格内的图片。"""
+    pending = [document]
     while pending:
         node = pending.pop()
         if isinstance(node, list):
             pending.extend(node)
         elif isinstance(node, dict):
             if node.get("t") == "Image":
-                target = node["c"][2][0]
-                try:
-                    decoded = unquote(target)
-                    path = Path(decoded)
-                    url = urlsplit(target)
-                    windows_drive = len(path.drive) == 2 and path.drive.endswith(":")
-                    network_path = decoded.startswith(("//", "\\\\"))
-                    remote_url = bool(url.scheme) and not windows_drive
-                    if network_path or remote_url:
-                        problems.add(f"仅支持本地图像文件：{target}")
-                    elif not (directory / path).is_file():
-                        problems.add(f"找不到图像文件：{target}")
-                except (OSError, ValueError):
-                    problems.add(f"无法读取图像路径：{target}")
+                yield node
             pending.extend(node.values())
+
+
+def _local_image_path(target: str, directory: Path) -> Path | None:
+    """按源文档所在目录解析图片路径，显式网络地址返回空值。"""
+    decoded = unquote(target)
+    path = Path(decoded)
+    url = urlsplit(target)
+    windows_drive = len(path.drive) == 2 and path.drive.endswith(":")
+    network_path = decoded.startswith(("//", "\\\\"))
+    remote_url = bool(url.scheme) and not windows_drive
+    if network_path or remote_url:
+        return None
+    return directory / path
+
+
+def check_images(ast: bytes, directory: Path) -> dict[str, Path]:
+    """预检图片路径，并返回需要转换的 SVG 引用及其本地路径。"""
+    problems = set()
+    svg_sources: dict[str, Path] = {}
+    for image in _image_nodes(json.loads(ast)):
+        target = image["c"][2][0]
+        try:
+            path = _local_image_path(target, directory)
+            if path is None:
+                problems.add(f"仅支持本地图像文件：{target}")
+            elif not path.is_file():
+                problems.add(f"找不到图像文件：{target}")
+            elif path.suffix.casefold() in SVG_EXTENSIONS:
+                svg_sources[target] = path
+        except (OSError, ValueError):
+            problems.add(f"无法读取图像路径：{target}")
     if problems:
         raise ConversionError("\n".join(sorted(problems)))
+    return svg_sources
+
+
+def _rasterize_svg(source: Path, output: Path, reference: str) -> None:
+    """通过随包 SVG 渲染器生成透明 PNG，相对资源仍从 SVG 所在目录读取。"""
+    try:
+        from resvg_py import svg_to_bytes
+    except ImportError as error:
+        raise ConversionError("当前运行环境缺少内置 SVG 转换组件。") from error
+
+    try:
+        png = svg_to_bytes(svg_path=str(source), resources_dir=str(source.parent))
+        output.write_bytes(png)
+    except (OSError, ValueError) as error:
+        raise ConversionError(f"无法转换 SVG 图片：{reference}\n{error}") from error
+
+
+def _pandoc_file_target(path: Path) -> str:
+    """生成 Pandoc 可读取的本地文件地址，兼容 Unicode 与共享目录上的临时文件。"""
+    target = str(path)
+    if path.drive.startswith("\\\\") and not target.startswith("\\\\?\\"):
+        # Pandoc 会尝试把普通 UNC 路径作为网络 URI 读取，使用 Windows 原生 UNC 前缀。
+        target = "\\\\?\\UNC\\" + target[2:]
+    # 本地路径会被 Pandoc 解码一次，保留 Unicode 和空格，只转义原路径中的百分号。
+    return target.replace("%", "%25")
+
+
+def _prepare_svg_images(ast: bytes, svg_sources: dict[str, Path], staging: Path) -> bytes:
+    """仅替换导出用 AST 的 SVG 路径，保留尺寸、替代文字与题注结构。"""
+    document = json.loads(ast)
+    replacements: dict[Path, str] = {}
+    for image in _image_nodes(document):
+        target = image["c"][2]
+        reference = target[0]
+        path = svg_sources.get(reference)
+        if path is None:
+            continue
+        if path not in replacements:
+            output = staging / f"svg-{len(replacements) + 1}.png"
+            _rasterize_svg(path, output, reference)
+            replacements[path] = _pandoc_file_target(output)
+        target[0] = replacements[path]
+    if not replacements:
+        return ast
+    return json.dumps(document, ensure_ascii=False).encode("utf-8")
 
 
 def open_docx(path: Path):
@@ -194,7 +258,7 @@ def convert(
         *source_args,
         data=snapshot,
     )
-    check_images(ast, source.parent)
+    svg_sources = check_images(ast, source.parent)
     if check_only:
         return report
 
@@ -210,13 +274,15 @@ def convert(
 
     # 临时结果与目标位于同一文件系统，便于成功后一次性发布。
     with TemporaryDirectory(prefix=".documentcraft-", dir=output.parent) as directory:
-        staged = Path(directory) / "result.docx"
+        staging = Path(directory)
+        staged = staging / "result.docx"
+        export_ast = _prepare_svg_images(ast, svg_sources, staging) if svg_sources else ast
         run_pandoc(
             executable, source.parent,
             "--from", "json", "--to", "docx",
             "--reference-doc", str(template), "--output", str(staged),
             *options,
-            data=ast,
+            data=export_ast,
         )
         generated = open_docx(staged)
         styles_changed = apply_template_styles(master, generated)

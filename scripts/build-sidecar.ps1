@@ -62,6 +62,7 @@ try {
         '--add-binary', "${pandocExe}:engine", '--add-data', "${copyright}:engine", '--add-data', "${copying}:engine",
         '--add-binary', "${sqliteDll}:.",
         '--collect-all', 'oxipng', '--collect-all', 'mozjpeg_lossless_optimization',
+        '--copy-metadata', 'resvg-py',
         'core\src\documentcraft\__main__.py'
     )
     # The entry script must stay the last argument, so ffmpeg options are spliced in before it.
