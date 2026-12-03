@@ -6,7 +6,9 @@
 
 ## Must
 
-**DC-001 SVG 图片导出（Must，已实现）**　MD 转 Word 时由随包组件在临时目录内将本地 SVG 转为 PNG。独立 SVG 沿用模板图片样式，并参与已有的连续图片与图名识别。转换只替换交给 Pandoc 的临时图片路径，原 Markdown 和 SVG 保持原样。Windows 安装包运行时无需另外安装 `rsvg-convert`。实现见 `core/src/documentcraft/converter.py`、`core/pyproject.toml` 和 `scripts/build-sidecar.ps1`。Python 语法检查通过，Windows sidecar 构建并确认包含渲染器与许可证，未运行导出测试或重打桌面安装包。
+**DC-001 SVG 图片导出（Must，已实现并发布）**　MD 转 Word 时由随包组件在临时目录内将本地 SVG 转为 PNG。独立 SVG 沿用模板图片样式，并参与已有的连续图片与图名识别。转换只替换交给 Pandoc 的临时图片路径，原 Markdown 和 SVG 保持原样。Windows 安装包运行时无需另外安装 `rsvg-convert`。实现见 `core/src/documentcraft/converter.py`、`core/pyproject.toml` 和 `scripts/build-sidecar.ps1`。Python 语法检查通过，0.4.9 安装包包含渲染器与许可证，未运行 Word 导出测试。
+
+**0.4.9 发布（DC-001、DC-038）**　2026-12-03 发布 Windows x64 安装包。版本标签 `v0.4.9` 对应提交 `7257cd9`。TypeScript、Vite、MSVC Release 和 NSIS 构建通过。已核对安装包内置文件、更新签名、GitHub 安装包 SHA-256 和公开的 `latest.json`。
 
 **DC-021 连续图片共用图名（Must，已验收）**　MD 转 Word 时，连续两张及以上的独立图片逐张成段，应用模板图片样式，对齐由模板决定。紧随末图的单行文字可作为整组图名，仅应用一次模板图名样式。保留已识别的单图题注和紧邻表格的题注。实现见 `core/src/documentcraft/captions.py`，沿用 `templates.py` 的图片和图名样式映射。Python 语法检查通过，用户在 0.4.8 本地试用中确认连续图片导出通过。
 
