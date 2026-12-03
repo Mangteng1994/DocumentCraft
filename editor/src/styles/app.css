@@ -162,6 +162,7 @@ textarea {
 }
 
 .dc-doc-tab.is-active {
+  min-width: var(--dc-size-doc-tab-active-min);
   margin-bottom: calc(-1 * var(--dc-border-width));
   padding-bottom: var(--dc-border-width);
   background: var(--dc-color-surface-raised);
@@ -180,7 +181,7 @@ textarea {
   flex-shrink: 0;
 }
 
-.dc-doc-tab-close {
+.dc-doc-tab-action {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -193,6 +194,9 @@ textarea {
   background: transparent;
   color: var(--dc-color-ink-faint);
   cursor: pointer;
+}
+
+.dc-doc-tab-close {
   visibility: hidden;
 }
 
@@ -201,9 +205,14 @@ textarea {
   visibility: visible;
 }
 
-.dc-doc-tab-close:hover {
+.dc-doc-tab-action:hover:not(:disabled) {
   background: var(--dc-color-surface-hover);
   color: var(--dc-color-ink);
+}
+
+.dc-doc-tab-action:disabled {
+  cursor: default;
+  opacity: var(--dc-opacity-disabled);
 }
 
 .dc-view-dirty {

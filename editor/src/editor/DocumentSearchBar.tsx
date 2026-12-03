@@ -16,6 +16,7 @@ export function DocumentSearchBar({ editor }: { editor: Editor | null }) {
   const index = useDocumentSearch((state) => state.index);
   const focusRequest = useDocumentSearch((state) => state.focusRequest);
   const filePath = useAppStore((state) => state.filePath);
+  const documentLoadVersion = useAppStore((state) => state.documentLoadVersion);
   const input = useRef<HTMLInputElement>(null);
   const previousSearch = useRef<{ editor: Editor; filePath: string | null; open: boolean; query: string } | null>(null);
 
@@ -54,7 +55,7 @@ export function DocumentSearchBar({ editor }: { editor: Editor | null }) {
       }
     }, QUERY_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [editor, filePath, open, query]);
+  }, [editor, filePath, documentLoadVersion, open, query]);
 
   useEffect(() => {
     if (!open || !editor) {

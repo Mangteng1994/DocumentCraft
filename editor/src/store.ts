@@ -12,6 +12,7 @@ import type { SearchMode } from "./settings/schema";
 export type SidebarView = "files" | "outline";
 export type FileTreeExpansionUpdate = (expanded: Set<string>) => Set<string>;
 export const EMPTY_FILE_TREE_EXPANSION = new Set<string>();
+export const EMPTY_OUTLINE_COLLAPSE = new Set<string>();
 export type RightPanel = "comments" | "copilot" | null;
 export type SettingsTab = "appearance" | "editor" | "files" | "hotkeys" | "copilot" | "ai" | "word" | "figure" | "update";
 
@@ -95,10 +96,12 @@ export interface AppState {
   headings: HeadingItem[];
   /** 正文当前位置所属的标题。重复点击同节时可以再次定位侧栏。 */
   outlineLocation: { index: number } | null;
-  /** 大纲中已折叠的标题键（见 sidebar/outlineFold.ts）；切换文档时清空（DC-077）。 */
-  outlineCollapsed: Set<string>;
+  /** 按文档保存大纲中已折叠的标题键（见 sidebar/outlineFold.ts）。 */
+  outlineCollapsedByPath: Map<string, Set<string>>;
   /** 文档内容每次变化后递增，供批注面板刷新定位状态。 */
   docVersion: number;
+  /** 当前页签从磁盘替换正文后递增，供大纲和文档内搜索同步。 */
+  documentLoadVersion: number;
   /** 当前正文及选区中的非空白字符数（DC-083）。 */
   documentCharCount: number;
   selectionCharCount: number;
@@ -127,6 +130,8 @@ export interface AppState {
   status: string;
   /** 图片改名会同步多个文档，期间暂停保存与关闭窗口，避免旧引用回写或操作中断。 */
   imageRenameRunning: boolean;
+  /** 正在从磁盘刷新的 Markdown 页签。 */
+  refreshingPath: string | null;
   /** 文件树里复制或剪切的条目。 */
   fileClipboard: FileClipboard | null;
   /** 搜索结果预览页，null 表示没有打开。 */
@@ -202,8 +207,9 @@ export const useAppStore = create<AppState>((set) => ({
   tabs: [],
   headings: [],
   outlineLocation: null,
-  outlineCollapsed: new Set<string>(),
+  outlineCollapsedByPath: new Map<string, Set<string>>(),
   docVersion: 0,
+  documentLoadVersion: 0,
   documentCharCount: 0,
   selectionCharCount: 0,
   notes: [],
@@ -223,6 +229,7 @@ export const useAppStore = create<AppState>((set) => ({
   apiKey: "",
   status: "",
   imageRenameRunning: false,
+  refreshingPath: null,
   fileClipboard: null,
   preview: null,
 
@@ -240,12 +247,12 @@ export const useAppStore = create<AppState>((set) => ({
     return { fileTreeExpanded };
   }),
   mergeTreeNode: (loaded) => set((state) => ({ tree: state.tree ? replaceTreeNode(state.tree, loaded) : state.tree })),
-  // 大纲折叠键由标题层级、文字和序号组成，换文档后不再适用，随之清空。
+  // 大纲当前定位依赖正文位置，换文档时重新计算。
   setFilePath: (filePath) => set((state) => {
     if (state.filePath === filePath) {
       return state;
     }
-    return { filePath, outlineCollapsed: new Set<string>(), outlineLocation: null, commentRequest: null };
+    return { filePath, outlineLocation: null, commentRequest: null };
   }),
   // 未保存状态同时记在当前页签上，切换页签后据此恢复。
   setDirty: (dirty) =>
@@ -278,7 +285,18 @@ export const useAppStore = create<AppState>((set) => ({
     const outlineLocation = locateOutlineHeading(state.headings, position, previous);
     return outlineLocation === state.outlineLocation ? state : { outlineLocation };
   }),
-  setOutlineCollapsed: (outlineCollapsed) => set({ outlineCollapsed }),
+  setOutlineCollapsed: (collapsed) => set((state) => {
+    if (!state.filePath) {
+      return state;
+    }
+    const outlineCollapsedByPath = new Map(state.outlineCollapsedByPath);
+    if (collapsed.size > 0) {
+      outlineCollapsedByPath.set(state.filePath, collapsed);
+    } else {
+      outlineCollapsedByPath.delete(state.filePath);
+    }
+    return { outlineCollapsedByPath };
+  }),
   bumpDocVersion: () => set((state) => ({ docVersion: state.docVersion + 1 })),
   setWordCounts: (documentCharCount, selectionCharCount) =>
     set((state) => {

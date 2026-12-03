@@ -36,13 +36,14 @@ CREATE TABLE IF NOT EXISTS notes (
     quote TEXT NOT NULL,
     prefix TEXT NOT NULL,
     suffix TEXT NOT NULL,
-    body TEXT NOT NULL
+    body TEXT NOT NULL,
+    continuation TEXT
 )
 """
 NOTE_FIELDS = ("revision", "block", "offset", "quote", "prefix", "suffix", "body")
 INSERT_NOTE = """
-INSERT INTO notes(path, revision, block, offset, quote, prefix, suffix, body)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO notes(path, revision, block, offset, quote, prefix, suffix, body, continuation)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 # 编辑器新建的批注只按原文和前后文锚定。旧阅读器用 block 序号优先定位，-1 让它回退到文本匹配。
 UNANCHORED_BLOCK = -1
@@ -159,7 +160,10 @@ def _note_location(source: Path, note_id: str) -> tuple[Path, Path, int]:
 
 def _public_note(row: dict) -> dict:
     fields = ("id", "quote", "prefix", "suffix", "body")
-    return {name: row[name] for name in fields}
+    note = {name: row[name] for name in fields}
+    if row.get("continuation"):
+        note["continuation"] = json.loads(row["continuation"])
+    return note
 
 
 def list_notes(source: Path) -> dict:
@@ -186,16 +190,27 @@ def add_note(source: Path, payload: dict) -> dict:
     prefix = _note_text(payload.get("prefix", ""), "prefix", required=False)
     suffix = _note_text(payload.get("suffix", ""), "suffix", required=False)
     body = _note_text(payload.get("body"), "body", required=True).strip()
+    tail = payload.get("continuation", [])
+    if not isinstance(tail, list) or any(not isinstance(part, str) or not part for part in tail):
+        raise ConversionError("跨段摘录必须是按正文顺序排列的非空文本列表。")
+    continuation = json.dumps(tail, ensure_ascii=False) if tail else None
     database = _notes_database(source.parent)
     database.parent.mkdir(exist_ok=True)
     with closing(sqlite3.connect(database)) as db:
+        # 写锁覆盖旧库迁移和本次插入，多个编辑器同时添加时只迁移一次。
+        db.execute("BEGIN IMMEDIATE")
         db.execute(SCHEMA)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(notes)")}
+        if "continuation" not in columns:
+            db.execute("ALTER TABLE notes ADD COLUMN continuation TEXT")
         # 文本锚点没有旧版的块坐标，无需为无效坐标重新读取整篇 Markdown 计算版本哈希。
-        values = (source.name, "", UNANCHORED_BLOCK, 0, quote, prefix, suffix, body)
+        values = (source.name, "", UNANCHORED_BLOCK, 0, quote, prefix, suffix, body, continuation)
         cursor = db.execute(INSERT_NOTE, values)
         db.commit()
         row_id = cursor.lastrowid
     note = {"id": f"0:{row_id}", "quote": quote, "prefix": prefix, "suffix": suffix, "body": body}
+    if tail:
+        note["continuation"] = tail
     return {"status": "ok", "note": note}
 
 
@@ -329,7 +344,7 @@ def share_package(source: Path, output: Path) -> dict:
             db.execute(SCHEMA)
             for note in notes:
                 values = tuple(note[field] for field in NOTE_FIELDS)
-                db.execute(INSERT_NOTE, (filename, *values))
+                db.execute(INSERT_NOTE, (filename, *values, note.get("continuation")))
             db.commit()
         archive = staging / "share.zip"
         with ZipFile(archive, mode="x", compression=ZIP_DEFLATED) as package:

@@ -12,7 +12,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { fileName } from "../../paths";
-import { finishNoteWrites } from "../../documentActions";
+import { finishNoteWrites, saveEditorSession } from "../../documentActions";
 import { getSettings, useSettings } from "../../settings/settingsStore";
 import { useAppStore } from "../../store";
 
@@ -173,6 +173,7 @@ export async function installUpdate(): Promise<void> {
   }
   useUpdate.setState({ phase: "installing", error: "" });
   try {
+    saveEditorSession();
     await update.install();
   } catch (error) {
     useUpdate.setState({ phase: "ready", error: `安装更新失败：${String(error)}` });

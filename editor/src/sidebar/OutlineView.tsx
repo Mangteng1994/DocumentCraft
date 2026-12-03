@@ -1,8 +1,8 @@
 /**
  * 文档大纲。移植自 VMark Sidebar/OutlineView：沿用其标题树、过滤与折叠逻辑
- * （vendor/vmark/utils/markdownOutline），去掉多窗口事件、按标签页保存的折叠状态和多格式分发。
+ * （vendor/vmark/utils/markdownOutline），去掉多窗口事件和多格式分发。
  * 标题直接取自编辑器文档。点击标题跳到正文，正文也会定位大纲中的当前章节。
- * 折叠状态在应用状态里（outlineCollapsed），以便快捷键按层级折叠（DC-077）。
+ * 折叠状态按文件路径保存在应用状态里，快捷键和视图共用（DC-077）。
  */
 
 import { memo, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -11,7 +11,7 @@ import { buildHeadingTree, filterHeadingTree, type HeadingNode } from "@vmark/ut
 import { PopupMenu } from "../components/PopupMenu";
 import { getEditor, revealPosition } from "../editor/editorHandle";
 import { computeHeadingLabels } from "../editor/headingNumbers";
-import { useAppStore } from "../store";
+import { EMPTY_OUTLINE_COLLAPSE, useAppStore } from "../store";
 import type { MenuEntry } from "../editor/EditorContextMenu";
 import type { ActionId } from "../settings/schema";
 import { useSettings } from "../settings/settingsStore";
@@ -160,7 +160,7 @@ export function OutlineView() {
   const headingNumbers = useSettings((state) => state.settings.editor.headingNumbers);
   const updateEditor = useSettings((state) => state.update);
   const [query, setQuery] = useState("");
-  const collapsed = useAppStore((state) => state.outlineCollapsed);
+  const collapsed = useAppStore((state) => state.outlineCollapsedByPath.get(state.filePath ?? "") ?? EMPTY_OUTLINE_COLLAPSE);
   const location = useAppStore((state) => state.outlineLocation);
   const setCollapsed = useAppStore((state) => state.setOutlineCollapsed);
   const [foldMenu, setFoldMenu] = useState<{ x: number; y: number } | null>(null);
@@ -194,7 +194,7 @@ export function OutlineView() {
 
   const handleToggle = useCallback(
     (key: string) => {
-      const next = new Set(useAppStore.getState().outlineCollapsed);
+      const next = new Set(collapsed);
       if (next.has(key)) {
         next.delete(key);
       } else {
@@ -202,7 +202,7 @@ export function OutlineView() {
       }
       setCollapsed(next);
     },
-    [setCollapsed],
+    [collapsed, setCollapsed],
   );
 
   const collapseAll = () => setCollapsed(collectCollapsedKeys(tree, 1));

@@ -16,11 +16,8 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 export const CONTEXT_LENGTH = 32;
 
-export interface Note {
+export interface Note extends NoteAnchor {
   id: string;
-  quote: string;
-  prefix: string;
-  suffix: string;
   body: string;
 }
 
@@ -28,11 +25,18 @@ export interface NoteAnchor {
   quote: string;
   prefix: string;
   suffix: string;
+  continuation?: string[];
 }
 
 export interface NoteRange {
   from: number;
   to: number;
+  firstParagraphEnd?: number;
+}
+
+/** 侧栏与草稿显示同一份完整摘录，各段保留阅读顺序。 */
+export function noteExcerpt(anchor: NoteAnchor): string {
+  return [anchor.quote, ...(anchor.continuation ?? [])].join("\n\n");
 }
 
 interface AnnotationState {
@@ -112,19 +116,41 @@ export function locateNote(doc: PMNode, anchor: NoteAnchor, blocks = collectText
   let exact: NoteRange | null = null;
   let first: NoteRange | null = null;
   let matches = 0;
-  for (const block of blocks) {
+  for (const [index, block] of blocks.entries()) {
+    const tail = anchor.continuation;
+    let selectionEnd: number | undefined;
+    if (tail?.length) {
+      const last = blocks[index + tail.length];
+      const ending = tail[tail.length - 1];
+      if (!last || !last.text.startsWith(ending)) {
+        continue;
+      }
+      if (tail.some((part, i) => i < tail.length - 1 && blocks[index + i + 1].text !== part)) {
+        continue;
+      }
+      selectionEnd = last.positions[ending.length - 1] + 1;
+    }
     let offset = block.text.indexOf(anchor.quote);
     while (offset !== -1) {
       const end = offset + anchor.quote.length;
+      if (selectionEnd !== undefined && end !== block.text.length) {
+        offset = block.text.indexOf(anchor.quote, offset + 1);
+        continue;
+      }
+      const range = rangeAt(block, offset, anchor.quote.length);
+      if (selectionEnd !== undefined) {
+        range.firstParagraphEnd = range.to;
+        range.to = selectionEnd;
+      }
       matches += 1;
-      first ??= rangeAt(block, offset, anchor.quote.length);
+      first ??= range;
       const prefixMatches = block.text.endsWith(anchor.prefix, offset);
       const suffixMatches = block.text.startsWith(anchor.suffix, end);
       if (prefixMatches && suffixMatches) {
         if (exact) {
           return null;
         }
-        exact = rangeAt(block, offset, anchor.quote.length);
+        exact = range;
       }
       offset = block.text.indexOf(anchor.quote, offset + 1);
     }
@@ -135,24 +161,32 @@ export function locateNote(doc: PMNode, anchor: NoteAnchor, blocks = collectText
   return null;
 }
 
-/** 按正文顺序取选区中第一段有效文字，正向和反向拖选生成相同的锚点。 */
+/** 按正文顺序保存首段锚点及后续各段的选中文字。 */
 export function anchorFromSelection(state: EditorState): NoteAnchor | null {
   const { from, to, ranges } = state.selection;
   if (from === to || ranges.length !== 1) {
     return null;
   }
-  let anchor: NoteAnchor | null = null;
+  const parts: NoteAnchor[] = [];
   state.doc.nodesBetween(from, to, (node, position) => {
-    if (anchor) {
-      return false;
-    }
     if (!node.isTextblock) {
       return true;
     }
     const block = textblockText(node, position + 1);
-    anchor = anchorInBlock(block, from, to);
+    const part = anchorInBlock(block, from, to);
+    if (part) {
+      parts.push(part);
+    }
     return false;
   });
+  const first = parts.findIndex((part) => part.quote.trim());
+  if (first < 0) {
+    return null;
+  }
+  const anchor = parts[first];
+  if (first + 1 < parts.length) {
+    anchor.continuation = parts.slice(first + 1).map((part) => part.quote);
+  }
   return anchor;
 }
 
@@ -167,7 +201,7 @@ function anchorInBlock(block: TextblockText, from: number, to: number): NoteAnch
     endIndex += 1;
   }
   const quote = block.text.slice(startIndex, endIndex);
-  if (!quote.trim()) {
+  if (!quote) {
     return null;
   }
   const prefix = lastCodePoints(block.text.slice(0, startIndex), CONTEXT_LENGTH);
@@ -186,7 +220,8 @@ function locateNotes(doc: PMNode, notes: Note[], previous?: AnnotationState): Ma
   for (const note of notes) {
     const old = oldNotes.get(note.id);
     let range: NoteRange | null | undefined;
-    if (old && old.quote === note.quote && old.prefix === note.prefix && old.suffix === note.suffix) {
+    if (old && old.quote === note.quote && old.prefix === note.prefix && old.suffix === note.suffix
+      && old.continuation === note.continuation) {
       range = previous?.ranges.get(note.id);
     } else {
       blocks ??= collectTextblocks(doc);

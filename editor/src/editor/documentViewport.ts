@@ -73,8 +73,8 @@ export function restoreDocumentViewport(view: EditorView, viewport: DocumentView
     return;
   }
   const doc = view.state.doc;
-  const anchor = viewport.anchor;
-  if (!anchor || anchor.position > doc.content.size) {
+  const anchor = viewport.anchor && viewport.anchor.position <= doc.content.size ? viewport.anchor : null;
+  if (!anchor && container.clientHeight > 0) {
     container.scrollTop = viewport.scrollTop;
     return;
   }
@@ -102,6 +102,11 @@ export function restoreDocumentViewport(view: EditorView, viewport: DocumentView
       return;
     }
     if (container.clientHeight === 0) {
+      return;
+    }
+    if (!anchor) {
+      stopRestoringDocumentViewport();
+      container.scrollTop = viewport.scrollTop;
       return;
     }
     const viewportTop = container.getBoundingClientRect().top + container.clientTop;

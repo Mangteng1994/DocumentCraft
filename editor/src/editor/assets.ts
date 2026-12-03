@@ -9,6 +9,8 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 let documentDirectory = "";
+let imageRevision = 0;
+const localImageRevisions = new Map<string, string>();
 
 /** 切换文档时更新图片的相对路径基准。 */
 export function setDocumentDirectory(directory: string): void {
@@ -87,21 +89,42 @@ export function describeImageSource(source: string, directory = documentDirector
   return { kind: "local", absolute: `${directory}${separator}${decoded(source).replaceAll("/", "\\")}` };
 }
 
+/** 转换显示地址。刷新用的查询参数只影响 WebView 缓存，Tauri 仍按原路径读取图片。 */
 export function resolveImageSource(source: unknown): string {
   if (typeof source !== "string" || !source) {
     return "";
   }
-  if (/^(https?:|data:|blob:|asset:)/i.test(source)) {
+  const { absolute } = describeImageSource(source);
+  if (!absolute) {
     return source;
   }
-  const absolute = absoluteLocalPath(source);
-  if (absolute) {
-    return convertFileSrc(absolute);
+  return localAssetUrl(absolute);
+}
+
+function localAssetUrl(path: string): string {
+  const url = convertFileSrc(path);
+  const revision = localImageRevisions.get(path.toLowerCase());
+  return revision ? `${url}?dc-refresh=${revision}` : url;
+}
+
+/** 同步编辑器已复用的图片节点。主动刷新时为本地图片生成新地址，原始 Markdown 引用保留在 data-src。 */
+export function syncDocumentImages(root: HTMLElement, refresh = false): void {
+  const revision = refresh ? `${Date.now()}-${++imageRevision}` : null;
+  for (const image of root.querySelectorAll<HTMLImageElement>("img[data-src]")) {
+    const source = image.dataset.src;
+    if (!source) {
+      continue;
+    }
+    const { absolute } = describeImageSource(source);
+    if (!absolute) {
+      continue;
+    }
+    if (revision) {
+      localImageRevisions.set(absolute.toLowerCase(), revision);
+    }
+    const url = localAssetUrl(absolute);
+    if (image.getAttribute("src") !== url) {
+      image.setAttribute("src", url);
+    }
   }
-  if (!documentDirectory) {
-    return source;
-  }
-  const separator = documentDirectory.endsWith("\\") ? "" : "\\";
-  const path = `${documentDirectory}${separator}${decoded(source).replaceAll("/", "\\")}`;
-  return convertFileSrc(path);
 }

@@ -139,6 +139,7 @@
   --dc-size-log-max-height: 168px;          /* 压缩逐文件日志的最大高度 */
   --dc-size-resizer: 6px;                   /* 侧栏拖动条的命中宽度 */
   --dc-size-doc-tab-min: 96px;
+  --dc-size-doc-tab-active-min: calc(var(--dc-size-doc-tab-min) + var(--dc-size-icon-button) + var(--dc-space-xs));
   --dc-size-doc-tab-max: 220px;
   --dc-size-workspace-menu: 320px;
   --dc-size-control: 30px;

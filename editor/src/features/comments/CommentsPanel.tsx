@@ -9,7 +9,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { docflow, errorText } from "../../backend";
 import { addNote, deleteNote, ensureSaved, selectNote, updateNote } from "../../documentActions";
 import { fileName } from "../../paths";
-import { anchorFromSelection, noteRanges, type Note, type NoteAnchor } from "../../editor/annotations";
+import { anchorFromSelection, noteExcerpt, noteRanges, type Note, type NoteAnchor } from "../../editor/annotations";
 import { getEditor, revealPosition } from "../../editor/editorHandle";
 import { useAppStore } from "../../store";
 import { StatusLine } from "../../components/Dialog";
@@ -38,7 +38,7 @@ function NoteItem({ note, located, active }: { note: Note; located: boolean; act
     if (panel && getComputedStyle(panel).position === "absolute") {
       store.setRightPanel(null);
     }
-    revealPosition(range.from, range.to);
+    revealPosition(range.from, range.firstParagraphEnd ?? range.to);
   };
 
   const handleSave = async () => {
@@ -62,7 +62,7 @@ function NoteItem({ note, located, active }: { note: Note; located: boolean; act
   return (
     <li className={`dc-note${active ? " is-active" : ""}`}>
       <button type="button" className="dc-note-target" onClick={(event) => handleReveal(event.currentTarget)} title="定位到正文">
-        <span className="dc-note-quote">{note.quote}</span>
+        <span className="dc-note-quote">{noteExcerpt(note)}</span>
         {!editing && <span className="dc-note-body">{note.body}</span>}
       </button>
       {!located && <span className="dc-badge is-warning">待定位</span>}
@@ -210,7 +210,7 @@ export function CommentsPanel() {
       </div>
       {pending && (
         <div className="dc-note-draft">
-          <blockquote className="dc-note-quote is-static">{pending.quote}</blockquote>
+          <blockquote className="dc-note-quote is-static">{noteExcerpt(pending)}</blockquote>
           <textarea
             className="dc-input dc-textarea"
             placeholder="输入批注"

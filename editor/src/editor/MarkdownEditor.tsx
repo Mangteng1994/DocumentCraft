@@ -7,9 +7,10 @@ import type { Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { createExtensions } from "./extensions";
 import { differsFromClean, extractDocumentHeadings, getEditor, setEditor } from "./editorHandle";
-import { selectNote } from "../documentActions";
+import { restoreEditorSession, selectNote } from "../documentActions";
 import { captureEditorSelection } from "../features/copilot/actions";
 import { useAppStore } from "../store";
+import { useSettings } from "../settings/settingsStore";
 import { syncWordCounts } from "./wordCount";
 import { DocumentSearchBar } from "./DocumentSearchBar";
 
@@ -21,6 +22,8 @@ const SELECTION_DELAY_MS = 250;
 export function MarkdownEditor() {
   const [extensions] = useState(createExtensions);
   const filePath = useAppStore((state) => state.filePath);
+  const documentLoadVersion = useAppStore((state) => state.documentLoadVersion);
+  const settingsLoaded = useSettings((state) => state.loaded);
   const outlineTimer = useRef<number | undefined>(undefined);
   const outlinedDocument = useRef<Editor["state"]["doc"] | null>(null);
   const selectionTimer = useRef<number | undefined>(undefined);
@@ -131,14 +134,20 @@ export function MarkdownEditor() {
     };
   }, [editor]);
 
-  // 切换文档时整体替换 EditorState，不经过事务，需要在这里重建大纲。
+  useEffect(() => {
+    if (editor && settingsLoaded) {
+      void restoreEditorSession();
+    }
+  }, [editor, settingsLoaded]);
+
+  // 切换文档或从磁盘刷新时整体替换 EditorState，需要在这里重建大纲。
   useEffect(() => {
     if (!editor) {
       return;
     }
     syncWordCounts(editor);
     refreshOutline(editor);
-  }, [editor, filePath]);
+  }, [editor, filePath, documentLoadVersion]);
 
   useEffect(() => {
     return () => {

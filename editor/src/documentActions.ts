@@ -2,7 +2,7 @@
  * 打开工作区、切换文档、保存与批注读写。
  */
 
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { writeText as writeClipboard } from "@tauri-apps/plugin-clipboard-manager";
 import {
   clipboardClear,
@@ -26,7 +26,7 @@ import {
   writeText,
   type ImageReferenceChange,
 } from "./backend";
-import { setDocumentDirectory } from "./editor/assets";
+import { setDocumentDirectory, syncDocumentImages } from "./editor/assets";
 import {
   baselineMarkdown,
   currentMarkdown,
@@ -36,9 +36,11 @@ import {
   restoreDocument,
   revealOccurrence,
   snapshotDocument,
+  type DocumentReadingState,
   type DocumentSnapshot,
 } from "./editor/editorHandle";
 import { annotationKey, setAnnotationMeta, type Note, type NoteAnchor } from "./editor/annotations";
+import { readEditorSession, writeEditorSession } from "./editorSession";
 import { fileName, joinPath, parentDirectory } from "./paths";
 import { imageReferenceTransaction, isManagedImage, registerImageRename, rewriteImageMarkdown } from "./editor/imageReferences";
 import { MAX_RECENT_WORKSPACES } from "./settings/schema";
@@ -164,15 +166,29 @@ export function forgetWorkspace(root: string): void {
   settings.update("history", { recentWorkspaces });
 }
 
-export async function openWorkspace(root: string): Promise<void> {
+let workspaceRequest = 0;
+
+/** 打开工作区。恢复会话时保留已选中的侧栏视图，新选的工作区始终优先。 */
+export async function openWorkspace(root: string, options: { restore?: boolean } = {}): Promise<void> {
+  const request = ++workspaceRequest;
   const store = useAppStore.getState();
   try {
     const tree = await listTree(root, showAllFiles());
+    if (request !== workspaceRequest) {
+      return;
+    }
     store.setWorkspace(root, tree);
-    store.setSidebarView("files");
-    rememberWorkspace(root);
+    if (!options.restore) {
+      store.setSidebarView("files");
+      rememberWorkspace(root);
+    }
   } catch (error) {
-    store.setStatus(errorText(error));
+    if (request === workspaceRequest) {
+      if (options.restore) {
+        store.setWorkspace(null, null);
+      }
+      store.setStatus(errorText(error));
+    }
   }
 }
 
@@ -219,6 +235,81 @@ export async function chooseFile(): Promise<void> {
 /** 各页签的编辑现场，键为文档路径。当前页签的现场在切走时才写入。 */
 const snapshots = new Map<string, DocumentSnapshot>();
 const pendingSaves = new Set<Promise<boolean>>();
+let openRequest = 0;
+let sessionRestoreStarted = false;
+let restoredActivePath: string | null = null;
+let restoredReading = new Map<string, DocumentReadingState>();
+
+/** 恢复上次的工作区和页签。先读活动文档，其他页签在用户切过去时再读磁盘。 */
+export async function restoreEditorSession(): Promise<void> {
+  if (sessionRestoreStarted) {
+    return;
+  }
+  sessionRestoreStarted = true;
+  const session = readEditorSession();
+  if (!session) {
+    return;
+  }
+
+  const store = useAppStore.getState();
+  useAppStore.setState({
+    fileTreeExpanded: session.fileTreeExpanded,
+    outlineCollapsedByPath: session.outlineCollapsedByPath,
+    sidebarView: session.sidebarView,
+  });
+  if (session.workspace && workspaceRequest === 0) {
+    store.setWorkspace(session.workspace, null);
+    void openWorkspace(session.workspace, { restore: true });
+  }
+  if (openRequest > 0 || store.tabs.length > 0) {
+    return;
+  }
+
+  restoredReading = session.readingByPath;
+  restoredActivePath = session.activePath;
+  useAppStore.setState({ tabs: session.tabs.map((path) => ({ path, dirty: false })) });
+  const candidates = [restoredActivePath, ...session.tabs.filter((path) => path !== restoredActivePath)];
+  for (const path of candidates) {
+    if (!path || !useAppStore.getState().tabs.some((tab) => tab.path === path)) {
+      continue;
+    }
+    const opening = openDocument(path);
+    const request = openRequest;
+    if (await opening || request !== openRequest) {
+      break;
+    }
+    store.removeTab(path);
+  }
+  restoredActivePath = null;
+}
+
+/** 记录打开的文件和侧栏状态，供窗口关闭或安装更新后重新启动时使用。 */
+export function saveEditorSession(): void {
+  if (!sessionRestoreStarted) {
+    return;
+  }
+  const store = useAppStore.getState();
+  rememberCurrent();
+  const tabs = store.tabs.map((tab) => tab.path);
+  const readingByPath = new Map<string, DocumentReadingState>();
+  for (const path of tabs) {
+    const snapshot = snapshots.get(path);
+    const reading = snapshot ? { position: snapshot.state.selection.head, viewport: snapshot.viewport } : restoredReading.get(path);
+    if (reading) {
+      readingByPath.set(path, reading);
+    }
+  }
+  const activePath = store.filePath ?? restoredActivePath;
+  writeEditorSession({
+    workspace: store.workspace,
+    tabs,
+    activePath: activePath && tabs.includes(activePath) ? activePath : null,
+    sidebarView: store.sidebarView,
+    fileTreeExpanded: store.fileTreeExpanded,
+    outlineCollapsedByPath: store.outlineCollapsedByPath,
+    readingByPath,
+  });
+}
 
 /** 图片物理改名，同时更新工作区磁盘引用、所有页签现场，保留正文的未保存修改和撤销历史。 */
 export async function renameDocumentImage(source: string, newStem: string): Promise<number> {
@@ -334,29 +425,30 @@ function activate(path: string, dirty: boolean): void {
   store.setFilePath(path);
   store.setDirty(dirty);
   const editor = getEditor();
+  if (editor) {
+    syncDocumentImages(editor.view.dom);
+  }
   const saved = editor && annotationKey.getState(editor.state);
   useAppStore.setState({ notes: saved?.notes ?? [], activeNoteId: saved?.activeId ?? null });
   store.setStatus("");
   // 搜索结果预览页盖在编辑区上，切换或打开文档后必须收起，否则看不到文档。
   store.setPreview(null);
+  store.setImagePopover(null);
   void refreshNotes(path);
 }
 
-let openRequest = 0;
-
 /**
  * 打开文档：已在页签中时切换过去，保留其内容、撤销历史和未保存修改；否则读取文件并在当前页签右侧新开页签。
- * force 为真时从磁盘重新读取，丢弃该页签中的修改。
  */
-export async function openDocument(path: string, options: { force?: boolean } = {}): Promise<boolean> {
+export async function openDocument(path: string): Promise<boolean> {
   const request = ++openRequest;
   const store = useAppStore.getState();
-  if (!options.force && path === store.filePath) {
+  if (path === store.filePath) {
     return true;
   }
   const existing = store.tabs.find((tab) => tab.path === path);
   const snapshot = snapshots.get(path);
-  if (existing && snapshot && !options.force) {
+  if (existing && snapshot) {
     rememberCurrent();
     // 图片相对路径在渲染时解析，需先切换基准目录再替换内容。
     setDocumentDirectory(parentDirectory(path));
@@ -367,13 +459,14 @@ export async function openDocument(path: string, options: { force?: boolean } = 
   try {
     const markdown = await readText(path);
     // 网络共享上的较早读取可能最后完成，不能覆盖用户最后选择的页签。
-    if (request !== openRequest) {
+    const current = useAppStore.getState();
+    if (request !== openRequest || (existing && !current.tabs.some((tab) => tab.path === path))) {
       return false;
     }
     rememberCurrent();
     setDocumentDirectory(parentDirectory(path));
-    loadMarkdown(markdown);
-    snapshots.delete(path);
+    loadMarkdown(markdown, { reading: restoredReading.get(path) });
+    restoredReading.delete(path);
     if (!existing) {
       store.openTab(path);
     }
@@ -381,9 +474,69 @@ export async function openDocument(path: string, options: { force?: boolean } = 
     return true;
   } catch (error) {
     if (request === openRequest) {
+      const activePath = useAppStore.getState().filePath;
+      setDocumentDirectory(activePath ? parentDirectory(activePath) : "");
       store.setStatus(errorText(error));
     }
     return false;
+  }
+}
+
+/** 重新读取活动的 Markdown 页签，并绕过本地图片的 WebView 缓存。 */
+export async function refreshDocument(path: string): Promise<void> {
+  const store = useAppStore.getState();
+  const editor = getEditor();
+  if (!editor || store.filePath !== path || store.refreshingPath) {
+    return;
+  }
+  if (store.imageRenameRunning || pendingSaves.size > 0) {
+    store.setStatus("文件正在保存或更新图片引用，请完成后再刷新。");
+    return;
+  }
+
+  const request = openRequest;
+  const original = editor.state.doc;
+  const isCurrent = () => request === openRequest && getEditor() === editor && useAppStore.getState().filePath === path;
+  useAppStore.setState({ refreshingPath: path });
+  try {
+    if (store.dirty) {
+      const discard = await ask(`刷新「${fileName(path)}」会丢弃当前未保存的修改。是否从磁盘重新读取？`, {
+        title: "DocumentCraft",
+        kind: "warning",
+        okLabel: "丢弃并刷新",
+        cancelLabel: "返回编辑",
+      });
+      if (!discard || !isCurrent()) {
+        return;
+      }
+    }
+    const markdown = await readText(path);
+    if (!isCurrent()) {
+      return;
+    }
+    if (editor.state.doc !== original || editor.view.composing || useAppStore.getState().imageRenameRunning) {
+      await message("刷新期间文档发生变化，已保留当前内容。请重新刷新。", { title: "DocumentCraft", kind: "warning" });
+      return;
+    }
+    const snapshot = snapshotDocument();
+    const reading = snapshot ? { position: snapshot.state.selection.head, viewport: snapshot.viewport } : undefined;
+    loadMarkdown(markdown, { reading, keepUnchanged: true });
+    if (editor.state.doc !== original) {
+      const { notes, activeNoteId } = useAppStore.getState();
+      editor.view.dispatch(setAnnotationMeta(editor.state, { notes, activeId: activeNoteId }));
+      useAppStore.setState((state) => ({ documentLoadVersion: state.documentLoadVersion + 1, commentRequest: null }));
+    }
+    syncDocumentImages(editor.view.dom, true);
+    store.setImagePopover(null);
+    store.setDirty(false);
+    store.setStatus("已从磁盘刷新正文与本地图片。");
+    void refreshNotes(path);
+  } catch (error) {
+    if (isCurrent()) {
+      await message(`刷新失败，已保留当前内容。\n${errorText(error)}`, { title: "DocumentCraft", kind: "error" });
+    }
+  } finally {
+    useAppStore.setState({ refreshingPath: null });
   }
 }
 
@@ -407,6 +560,7 @@ export async function closeTab(path: string): Promise<boolean> {
   const index = store.tabs.findIndex((item) => item.path === path);
   const wasActive = store.filePath === path;
   snapshots.delete(path);
+  restoredReading.delete(path);
   store.removeTab(path);
   if (!wasActive) {
     return true;
@@ -416,6 +570,7 @@ export async function closeTab(path: string): Promise<boolean> {
   if (neighbor) {
     // 当前页签已移除，不再保存它的现场；直接显示相邻页签。
     store.setFilePath(null);
+    store.setDirty(false);
     await openDocument(neighbor.path);
     return true;
   }
@@ -443,6 +598,10 @@ export async function saveDocument(): Promise<boolean> {
   const store = useAppStore.getState();
   if (store.imageRenameRunning) {
     store.setStatus("图片正在改名并更新引用，请完成后再保存。");
+    return false;
+  }
+  if (store.refreshingPath && store.refreshingPath === store.filePath) {
+    store.setStatus("正在从磁盘刷新，请完成后再保存。");
     return false;
   }
   const saving = saveCurrentDocument();
@@ -584,6 +743,7 @@ async function refreshNotes(path: string): Promise<void> {
         const unchanged = previous.length === notes.length && previous.every((note, index) => {
           const other = notes[index];
           return note.id === other.id && note.body === other.body && note.quote === other.quote
+            && JSON.stringify(note.continuation) === JSON.stringify(other.continuation)
             && note.prefix === other.prefix && note.suffix === other.suffix;
         });
         return unchanged ? previous : notes;

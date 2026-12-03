@@ -7,8 +7,7 @@
 
 import type { Editor } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
-import { EditorState } from "@tiptap/pm/state";
-import { TextSelection } from "@tiptap/pm/state";
+import { EditorState, Selection, TextSelection } from "@tiptap/pm/state";
 import { parseMarkdown, serializeMarkdown } from "@vmark/utils/markdownPipeline";
 import type { HeadingItem } from "@vmark/utils/markdownOutline";
 import { detectLinebreaks, type LineEnding } from "@vmark/utils/linebreakDetection";
@@ -43,32 +42,52 @@ export function getEditor(): Editor | null {
   return current;
 }
 
-/** 载入 Markdown 并重置撤销历史。 */
-export function loadMarkdown(markdown: string): void {
+export interface DocumentReadingState {
+  position: number;
+  viewport: DocumentViewport;
+}
+
+/** 载入 Markdown。刷新时可保留内容相同的编辑现场，正文有变化时重新建立撤销历史。 */
+export function loadMarkdown(
+  markdown: string,
+  options: { reading?: DocumentReadingState; keepUnchanged?: boolean } = {},
+): void {
   const editor = current;
   if (!editor) {
     return;
   }
-  stopRestoringDocumentViewport();
   const detected = detectLinebreaks(markdown);
-  documentLineEnding = detected.lineEnding;
-  documentOptions = { ...PIPELINE_OPTIONS };
+  const nextOptions: MarkdownPipelineOptions = { ...PIPELINE_OPTIONS };
   if (detected.hardBreakStyle === "backslash" || detected.hardBreakStyle === "twoSpaces") {
-    documentOptions.hardBreakStyle = detected.hardBreakStyle;
+    nextOptions.hardBreakStyle = detected.hardBreakStyle;
   }
   const text = markdown.replace(/\r\n?/g, "\n");
-  const doc = parseMarkdown(editor.schema, text, documentOptions);
+  const doc = parseMarkdown(editor.schema, text, nextOptions);
+  const reading = options.reading;
+  const selection = reading ? Selection.near(doc.resolve(Math.min(reading.position, doc.content.size))) : undefined;
   const created = EditorState.create({
     schema: editor.schema,
     doc,
     plugins: editor.state.plugins,
+    selection,
   });
   // 先跑一次各插件的 appendTransaction（如 TrailingNode 在以图片、表格结尾的文档末尾补空段落），
   // 再记录未修改基线。否则打开后的第一个事务（如载入批注）会补出段落，文档被误标为「未保存」。
   const normalizing = created.tr.setMeta("addToHistory", false);
   const { state } = created.applyTransaction(normalizing);
-  editor.view.updateState(state);
-  syncWordCounts(editor);
+  documentLineEnding = detected.lineEnding;
+  documentOptions = nextOptions;
+  const replace = !options.keepUnchanged || !state.doc.eq(editor.state.doc);
+  if (replace || reading) {
+    stopRestoringDocumentViewport();
+  }
+  if (replace) {
+    editor.view.updateState(state);
+    syncWordCounts(editor);
+  }
+  if (reading) {
+    restoreDocumentViewport(editor.view, reading.viewport);
+  }
   markClean();
 }
 

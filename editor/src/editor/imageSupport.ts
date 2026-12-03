@@ -355,7 +355,9 @@ export async function pasteFromSystemClipboard(): Promise<void> {
   }
 }
 
-/** 加载失败的图片标记为缺失，alt 显示文件名，悬停显示原地址。 */
+const missingImageLabels = new WeakMap<HTMLImageElement, { alt: string | null; title: string | null }>();
+
+/** 加载失败时显示原地址，刷新成功后恢复图片原来的说明。 */
 function markImage(event: Event): void {
   const image = event.target;
   if (!(image instanceof HTMLImageElement)) {
@@ -363,12 +365,27 @@ function markImage(event: Event): void {
   }
   const original = image.dataset.src ?? image.getAttribute("src") ?? "";
   if (event.type === "error") {
+    if (!missingImageLabels.has(image)) {
+      missingImageLabels.set(image, { alt: image.getAttribute("alt"), title: image.getAttribute("title") });
+    }
     image.classList.add("is-missing");
     image.alt = `找不到图片：${fileName(original.replaceAll("/", "\\")) || original}`;
     image.title = original;
     return;
   }
   image.classList.remove("is-missing");
+  const labels = missingImageLabels.get(image);
+  if (labels) {
+    for (const attribute of ["alt", "title"] as const) {
+      const value = labels[attribute];
+      if (value === null) {
+        image.removeAttribute(attribute);
+      } else {
+        image.setAttribute(attribute, value);
+      }
+    }
+    missingImageLabels.delete(image);
+  }
 }
 
 const imageSupportKey = new PluginKey("documentcraftImageSupport");

@@ -33,7 +33,7 @@ import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { WordCountStatus } from "./components/WordCountStatus";
 import { UpdateBadge } from "./features/updater/UpdateBadge";
 import { useAutoUpdate } from "./features/updater/useAutoUpdate";
-import { chooseFile, chooseWorkspace, finishNoteWrites } from "./documentActions";
+import { chooseFile, chooseWorkspace, finishNoteWrites, saveEditorSession } from "./documentActions";
 import { fileName } from "./paths";
 import { useSettings } from "./settings/settingsStore";
 import { useEditorAppearance, useTheme } from "./settings/theme";
@@ -88,6 +88,7 @@ function ActiveOverlay({ overlay }: { overlay: Overlay }) {
 
 export function App() {
   const filePath = useAppStore((state) => state.filePath);
+  const hasTabs = useAppStore((state) => state.tabs.length > 0);
   const dirty = useAppStore((state) => state.dirty);
   const workspace = useAppStore((state) => state.workspace);
   const rightPanel = useAppStore((state) => state.rightPanel);
@@ -139,6 +140,7 @@ export function App() {
       }
       const unsaved = useAppStore.getState().tabs.filter((tab) => tab.dirty);
       if (unsaved.length === 0) {
+        saveEditorSession();
         return;
       }
       const names = unsaved.map((tab) => `「${fileName(tab.path)}」`).join("、");
@@ -150,7 +152,9 @@ export function App() {
       });
       if (!discard) {
         event.preventDefault();
+        return;
       }
+      saveEditorSession();
     });
     return () => {
       void unlisten.then((stop) => stop());
@@ -204,7 +208,7 @@ export function App() {
       <div className={`dc-workbench${rightPanel ? " has-panel" : ""}`} style={paneWidthStyle(layout.sidebarWidth, layout.panelWidth)}>
         <Sidebar />
         <main className="dc-main">
-          {hasDocument && <DocumentTabs />}
+          {hasTabs && <DocumentTabs />}
           {/* 编辑器常驻，避免切换文档时重建 ProseMirror 视图。 */}
           <div className={hasDocument ? "dc-editor-area" : "dc-editor-area is-hidden"}>
             <MarkdownEditor />
