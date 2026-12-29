@@ -83,8 +83,9 @@ def _find(win: UIAWrapper, name: str, timeout: int = 30) -> UIAWrapper:
 
 
 def _settings(win: UIAWrapper, version: str) -> None:
-    _find(win, "设置").invoke()
-    _find(win, "关于与更新").invoke()
+    # WebView2 的切换按钮没有统一的 Invoke 接口，使用与用户一致的鼠标点击。
+    _find(win, "设置").click_input()
+    _find(win, "关于与更新").click_input()
     _find(win, "v" + version)
 
 
@@ -122,7 +123,7 @@ def main() -> None:
         _find(win, f"新版本 v{VERSION}", 90)
         ready = _find(win, "重启并安装", 240)
         _capture(win, "ready")
-        ready.invoke()
+        ready.click_input()
         app.wait(timeout=60)
         win = _window(exe, previous=app.pid)
         assert _installed(VERSION) == folder
@@ -130,11 +131,11 @@ def main() -> None:
     _verify(exe, receipt["editorSHA256"])
     _verify(folder / "DocumentCraft-cli.exe", receipt["sidecarSHA256"])
     _verify(folder / "builtin-template.docx", receipt["templateSHA256"])
-    _find(win, "检查更新").invoke()
+    _find(win, "检查更新").click_input()
     _find(win, "本地模式已阻止联网。")
     _capture(win, "offline")
     _find(win, "本地模式").click_input()
-    _find(win, "检查更新").invoke()
+    _find(win, "检查更新").click_input()
     _find(win, "当前已是最新版本。", 60)
     _capture(win, "current")
 
