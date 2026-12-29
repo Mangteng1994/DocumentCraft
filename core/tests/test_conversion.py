@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import unittest
 from pathlib import Path
@@ -96,9 +97,10 @@ class ConversionTests(unittest.TestCase):
 
     def cli(self, source, template, output, *options, status=0):
         executable = os.environ.get("DOCUMENTCRAFT_TEST_EXE")
-        command = Path(executable).resolve() if executable else Path(sys.executable).with_name(
-            "docflow.exe" if sys.platform == "win32" else "docflow"
-        )
+        # Windows 全局 Python 的安装脚本在 Scripts 下，虚拟环境中才与解释器同目录。
+        scripts = Path(sysconfig.get_path("scripts"))
+        cli_name = "docflow.exe" if sys.platform == "win32" else "docflow"
+        command = Path(executable).resolve() if executable else scripts / cli_name
         environment = os.environ.copy()
         if executable:
             environment["PATH"] = ""
