@@ -115,6 +115,19 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         return json.loads(result.stdout)
 
+    def test_redirected_cli_text(self):
+        """模拟英文 Windows 的重定向环境，实际执行成功、预检和拒绝覆盖三条中文输出路径。"""
+        source, template, output = make_fixture(self.directory, "")
+        env = dict(os.environ, PYTHONIOENCODING="cp1252:strict", PYTHONUTF8="0")
+        command = [sys.executable, "-m", "documentcraft", "md-to-word",
+                   "--input", source, "--template", template, "--output", output]
+        for options, code, prefix in [(["--check"], 0, "预检查通过"), ([], 0, "已生成"), ([], 1, "处理失败")]:
+            result = subprocess.run([*command, *options], env=env, capture_output=True, encoding="utf-8")
+            self.assertEqual(result.returncode, code, result.stderr)
+            message = result.stderr if code else result.stdout
+            self.assertTrue(message.startswith(prefix), message)
+        self.assert_content(Document(output))
+
     def assert_content(self, document):
         body = document.element.body
         text = body.xpath(".//w:t/text()")

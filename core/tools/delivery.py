@@ -160,8 +160,10 @@ def _inspect() -> None:
     sample = RELEASE / "sample.md"
     output = RELEASE / "sample.docx"
     sample.write_text("DocumentCraft\n\n$$x^2+y^2=z^2\\tag{5-4}$$\n", encoding="utf-8")
-    subprocess.run([str(sidecar), "md-to-word", "--input", str(sample.resolve()), "--output", str(output.resolve()),
-                    "--template", str(template.resolve()), "--template-mode", "style"], check=True, timeout=180)
+    result = subprocess.run([str(sidecar), "md-to-word", "--input", str(sample.resolve()), "--output", str(output.resolve()),
+                             "--template", str(template.resolve()), "--template-mode", "style"],
+                            check=True, timeout=180, stdout=subprocess.PIPE, encoding="utf-8")
+    _require(result.stdout.startswith("已生成"), "转换组件未返回 UTF-8 成功提示")
     with ZipFile(output) as docx:
         body = ElementTree.fromstring(docx.read("word/document.xml"))
     text = "".join(body.itertext())

@@ -1,6 +1,7 @@
 """面向用户、Codex Skill 和阅读编辑器 sidecar 的 CLI。"""
 
 import argparse
+from io import TextIOWrapper
 import json
 import sqlite3
 import sys
@@ -173,6 +174,11 @@ def _print_json(value: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """处理命令行参数并返回可供脚本判断的退出状态。"""
+    # 打包后的 CLI 不一定继承 PYTHONUTF8。英文 Windows 的管道默认按 CP1252 写入，
+    # 中文提示会在文件成功落盘后触发编码异常。控制台保留系统原生输出方式。
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, TextIOWrapper) and not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command == "notes-serve":
