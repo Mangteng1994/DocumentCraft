@@ -22,7 +22,7 @@ SCENARIO = os.environ["SCENARIO"]
 EXPECTED = os.environ["EXPECTED_SHA"].lower()
 CONFIG = json.loads(Path("editor/src-tauri/tauri.conf.json").read_bytes())
 VERSION = CONFIG["version"]
-OLD_HASH = "7cf71717d97fee2692655b755420c5a36cdf779284997aaa9359819390297aa4"
+OLD_HASH = "8a69a0b8c36ca4d2b9e7b64ea0272876104514d339dd375af6f50e14104e94c8"
 BASE = "https://github.com/Mangteng1994/DocumentCraft/releases/download"
 UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\DocumentCraft"
 EXE = "documentcraft-editor.exe"
@@ -64,7 +64,8 @@ def _window(exe: Path, previous: int = 0) -> UIAWrapper:
 
 def _capture(win: UIAWrapper, name: str) -> None:
     time.sleep(0.6)
-    image = ImageGrab.grab(window=win.handle)
+    rect = win.rectangle()
+    image = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom))
     image.save(OUT / f"{SCENARIO}-{name}.png")
 
 
@@ -75,7 +76,7 @@ def _find(win: UIAWrapper, name: str, timeout: int = 30) -> UIAWrapper:
         time.sleep(0.5)
         elements = win.descendants()
         for item in elements:
-            if name == "本地模式" and item.element_info.control_type in ("Text", "Group"):
+            if name in {"本地模式", "自动检查更新", "自动下载更新"} and item.element_info.control_type in ("Text", "Group"):
                 continue
             if item.element_info.name.strip() == name:
                 print("已定位", name, item.element_info.control_type)
@@ -121,7 +122,7 @@ def main() -> None:
         receipt = json.load(response)
     assert receipt["installerSHA256"].lower() == EXPECTED
     upgrade = SCENARIO == "upgrade"
-    initial = "0.4.9" if upgrade else VERSION
+    initial = "0.4.12" if upgrade else VERSION
     installer = OUT / f"DocumentCraft_{initial}_x64-setup.exe"
     urlretrieve(f"{BASE}/v{initial}/{installer.name}", installer)
     _verify(installer, OLD_HASH if upgrade else EXPECTED)
@@ -132,7 +133,12 @@ def main() -> None:
     win = _window(exe)
     assert win.process_id() == app.pid
     if upgrade:
-        # 不触发检查和下载，等待旧版默认自动更新到达已验签的待安装状态。
+        # 旧版默认离线，先允许自动下载再开启检查，不点手动检查和下载按钮。
+        _settings(win, initial)
+        _activate(_find(win, "自动下载更新"))
+        _activate(_find(win, "自动检查更新"))
+        _activate(_find(win, "本地模式"))
+        _activate(_find(win, "关闭设置"))
         badge = _find(win, f"新版本 v{VERSION} 已下载，点此安装", 240)
         _capture(win, "downloaded")
         _activate(badge)
@@ -148,10 +154,11 @@ def main() -> None:
     _verify(exe, receipt["editorSHA256"])
     _verify(folder / "DocumentCraft-cli.exe", receipt["sidecarSHA256"])
     _verify(folder / "builtin-template.docx", receipt["templateSHA256"])
-    _activate(_find(win, "检查更新"))
-    _find(win, "本地模式已阻止联网。")
-    _capture(win, "offline")
-    _activate(_find(win, "本地模式"))
+    if not upgrade:
+        _activate(_find(win, "检查更新"))
+        _find(win, "本地模式已阻止联网。")
+        _capture(win, "offline")
+        _activate(_find(win, "本地模式"))
     _activate(_find(win, "检查更新"))
     _find(win, "当前已是最新版本。", 60)
     _capture(win, "current")
