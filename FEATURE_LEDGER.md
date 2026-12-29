@@ -6,13 +6,13 @@
 
 ## Must
 
-**0.4.12 交付（DC-038，Must，发布准备中）** 正式版须能匿名获取同一安装包与更新清单，公钥验签通过。保留 0.4.9 和原有签名体系，安装和 WPS 版面另行验收。
+**0.4.12 交付（DC-038，Must，候选包通过，签名待重试）** [交付运行](https://github.com/Mangteng1994/DocumentCraft/actions/runs/52486525998) 对应 `931a11d`。Python 41 项通过，Rust 11 项通过、2 项跳过，Edge 54 组通过。解包复核编辑器、转换组件和模板，随包组件实际生成带编号的 Word 数学对象。回下载的候选安装包 SHA-256 与构建记录一致，值为 `8a69a0b8c36ca4d2b9e7b64ea0272876104514d339dd375af6f50e14104e94c8`。首次签名因密码未配置而停止，未公开。正式版仍须通过公钥验签、草稿回读和匿名下载复核。安装和 WPS 版面另行验收。
 
 **0.4.11 交付（DC-038，未发布）** [标签构建](https://github.com/Mangteng1994/DocumentCraft/actions/runs/52484224430) 已通过安装包资源核验。内置转换组件在英文 Windows 输出中文成功提示时触发 CP1252 编码异常，发布被阻断。后续版本保留非 JSON 入口并校验中文输出。
 
 **0.4.10 交付（DC-038，未发布）** [标签构建](https://github.com/Mangteng1994/DocumentCraft/actions/runs/52481301559) 在解包校验阶段停止，未签名、未发布。Tauri 为 NSIS 写入唯一的 NSS 标记，随后恢复构建文件中的 UNK。保留标签和失败记录，后续版本仅对构建文件做该处转换后核对完整哈希。
 
-**DC-038 Windows 持续交付（Must，已实现，未测试）** [工作流](.github/workflows/release.yml) 调用同提交 CI，手动运行仅生成试用包，主分支历史中的新版本标签才进入签名发布。由 scripts/bundle-editor.ps1、scripts/publish-release.ps1 与 core/tools/delivery.py 处理候选包、解包转换、签名复验、草稿回读和公开下载复核。版本、提交或摘要不符须阻断发布。已回读 GitHub 的 release 环境，仅允许 v* 标签。尚未上传密钥或发布。core/tests/test_cd.py、云端工作流与安装升级未测试。见 [发布说明](README.md#github-actions-持续交付)。
+**DC-038 Windows 持续交付（Must，部分验收）** [工作流](.github/workflows/release.yml) 调用同提交 CI，手动运行仅生成试用包，主分支历史中的新版本标签才进入签名发布。由 scripts/bundle-editor.ps1、scripts/publish-release.ps1 与 core/tools/delivery.py 处理候选包、解包转换、签名复验、草稿回读和公开下载复核。已回读 GitHub 的 release 环境，仅允许 v* 标签。core/tests/test_cd.py、云端候选构建和失败阻断已验证。见 [发布说明](README.md#github-actions-持续交付)。
 
 **DC-091（Must，部分验收）** 目标为全项目提速 100 倍、保功能减半、历史修复属性化、隐式约束证明或反例。第二轮在 documentSearch.ts、workspace.rs、textindex.rs、converter.py、ai.py 等合并重复处理。相对本轮起点，长单段未命中快 418 倍，5 万文件索引搜索快 1.74 倍，完整混合导出快 1.11 倍。源码非空行 39,751 → 39,787 → 39,711。新增三个边界反例及回归。Python 36 通过，Rust 55 通过 6 跳过，Edge 54 组、前端构建及检查通过。四个全量目标仍未达成，详见 [第二轮证据](editor/docs/INVARIANTS.md#第二轮验证)。
 
