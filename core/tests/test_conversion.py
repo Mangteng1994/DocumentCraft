@@ -203,6 +203,27 @@ $$
                     self.assertIn("内容块", report["message"])
                     self.assertEqual(output.read_bytes(), b"old")
 
+    def test_numbered_matrix(self):
+        """长矩阵按列判断，数字、指数和编号在两个入口保持一致。"""
+        source, template, output = make_fixture(self.directory, "")
+        values = [f"{n}.12345678" for n in range(1, 13)]
+        cells = [value + r"\times10^{-5}" for value in values]
+        rows = [" & ".join(cells[i:i+4]) for i in range(0, 12, 4)]
+        rows.append("0 & 0 & 0 & 1")
+        matrix = "\\\\\n".join(rows)
+        text = r"$$T_{align}=\begin{bmatrix}" + matrix + r"\end{bmatrix}\tag{4-17}$$"
+        source.write_text(text, encoding="utf-8")
+        self.cli(source, template, output, "--check")
+        self.cli(source, template, output)
+        body = Document(output).element.body
+        self.assertEqual(body.xpath(".//w:p[.//m:m]//w:t/text()"), ["(4-17)"])
+        self.assertEqual(len(body.xpath(".//m:mr")), 4)
+        self.assertEqual(len(body.xpath(".//m:mr/m:e")), 16)
+        self.assertEqual(len(body.xpath(".//m:sSup")), 12)
+        self.assertEqual(body.xpath(".//m:mr//m:t[contains(., '.')]/text()"), values)
+        self.assertTrue(body.xpath(".//m:mr//w:sz"))
+        self.assertEqual(source.read_text(encoding="utf-8"), text)
+
     def test_invalid_numbered_math(self):
         """编号处理不能掩盖公式正文的 Pandoc 警告。"""
         source, template, output = make_fixture(self.directory, "")

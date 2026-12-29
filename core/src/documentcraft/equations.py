@@ -5,6 +5,8 @@ import re
 from uuid import uuid4
 
 from docx.document import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
 from docx.shared import Emu
 from docx.text.paragraph import Paragraph
@@ -14,6 +16,20 @@ from .templates import ConversionError
 
 # 只接受纯文本编号，避免把嵌套 TeX 命令误当成可直接显示的文字。
 _TAG = re.compile(r"(?<!\\)\\tag\s*\{([\w.：:–—-]+)\}\s*\Z")
+
+
+def _line_cost(tex: str) -> int:
+    """矩阵横向开销按每列最长单元格累加，保留外部表达式和列间隔。"""
+    compact = re.sub(r"\s+", "", tex)
+    matrix = re.search(r"\\begin\{([bpBvV]?matrix)\}(.*?)\\end\{\1\}", compact)
+    if not matrix or compact.count(r"\begin{") != 1:
+        return len(compact)
+    rows = [row.split("&") for row in matrix[2].split(r"\\")]
+    if len(rows) < 2 or any(len(row) != len(rows[0]) for row in rows):
+        return len(compact)
+    outside = len(compact) - len(matrix[2])
+    columns = sum(max(map(len, column)) for column in zip(*rows))
+    return outside + columns + len(rows[0]) - 1
 
 
 def validate_numbered_math(ast: bytes, ambiguous_layout: bool) -> None:
@@ -54,7 +70,7 @@ def plan_equations(document: dict, ambiguous_layout: bool) -> dict[int, tuple[st
             if number in seen:
                 raise ConversionError(f"{location} 的公式编号 {number} 重复，请修改编号。")
             seen.add(number)
-            if len(re.sub(r"\s+", "", tex[:match.start()])) > 240 or len(number) > 24:
+            if _line_cost(tex[:match.start()]) > 240 or len(number) > 24:
                 raise ConversionError(f"{location} 的公式 {number} 超出单行支持范围，请拆分公式或缩短编号。")
             plan[index] = (tex[:match.start()].rstrip(), number)
     return plan
@@ -92,6 +108,34 @@ def insert_equation_markers(document: dict, plan: dict[int, tuple[str, str]]) ->
     return numbers
 
 
+def _fit_matrix(paragraph: Paragraph, width: int) -> None:
+    """对宽数字矩阵局部缩小数学字符，保留模板的正文和编号字号。"""
+    element = paragraph._p
+    rows = element.xpath(".//m:mr")
+    if not rows:
+        return
+    # 预留两侧编号空间，算入矩阵外的等式及每列一个 em 的间隔。
+    cells = [[len("".join(cell.itertext())) for cell in row.findall(qn("m:e"))] for row in rows]
+    prefix = sum(map(len, element.xpath(".//m:t[not(ancestor::m:m)]/text()")))
+    lengths = [sum(row) + 2 * len(row) + prefix for row in cells]
+    available = Emu(width).pt - 72
+    # WPS 中含乘号与指数的数字矩阵按每字符 0.6 em 估计，字号下限 8.5 磅。
+    if max(lengths) * 7.2 <= available:
+        return
+    half_points = max(17, int(2 * available / (0.6 * max(lengths))))
+    for run in element.xpath(".//m:r|.//m:ctrlPr"):
+        props = run.find(qn("w:rPr"))
+        if props is None:
+            props = OxmlElement("w:rPr")
+            run.insert(1 if run.find(qn("m:rPr")) is not None else 0, props)
+        for key in ("w:sz", "w:szCs"):
+            size = props.find(qn(key))
+            if size is None:
+                size = OxmlElement(key)
+                props.append(size)
+            size.set(qn("w:val"), str(half_points))
+
+
 def format_equations(document: Document, numbers: dict[str, str], section: Section) -> None:
     """按模板版心添加居中和右对齐制表位，保留 Pandoc 生成的 OMML。"""
     if None in (section.page_width, section.left_margin, section.right_margin):
@@ -117,6 +161,7 @@ def format_equations(document: Document, numbers: dict[str, str], section: Secti
         container = equation.getparent()
         container.addprevious(paragraph.add_run("\t")._r)
         element.replace(container, equation)
+        _fit_matrix(paragraph, width)
         equation.addnext(paragraph.add_run(f"\t({pending.pop(marker)})")._r)
         paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
         layout = paragraph.paragraph_format
