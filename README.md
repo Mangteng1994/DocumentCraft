@@ -1,6 +1,6 @@
 # DocumentCraft
 
-面向科研文档的本地 Markdown 阅读编辑器，界面采用 Obsidian 默认主题的配色与布局。在工作区中浏览和编辑 Markdown，用 Copilot 提问和改写，添加批注，并在设置中按 Word 模板导出或生成科研流程图。整体范围和本轮优先级见 [Feature Ledger](FEATURE_LEDGER.md)，目录约定见 [AGENTS.md](AGENTS.md)。
+面向科研文档的本地 Markdown 阅读编辑器，界面采用 Obsidian 默认主题的配色与布局。在工作区中浏览和编辑 Markdown，用 Copilot 提问和改写，添加批注，并在设置中按 Word 模板导出或生成科研流程图。整体范围和本轮优先级见 [Feature Ledger](FEATURE_LEDGER.md)。
 
 | 目录 | 内容 |
 | --- | --- |
@@ -205,13 +205,25 @@ Markdown 文件使用 UTF-8 编码。图片使用本地路径，相对路径以 
 
 `--check` 检查输入、输出路径、模板锚点和本地图像，跳过文档生成。`--json` 返回状态、模板模式与输出路径，处理失败时返回错误消息和非零退出码。Markdown 解析采用 Pandoc Markdown 方言，原始 HTML、原始 TeX 与原始格式属性已关闭。
 
+## 工程检查
+
+在仓库根目录执行静态检查。首次使用先运行 `npm --prefix editor ci`。
+
+```powershell
+python core/tools/lint_repo.py
+npm --prefix editor run lint
+npm --prefix editor run typecheck
+```
+
+[Windows CI](.github/workflows/checks.yml) 对推送和拉取请求执行上述检查与下方的 Python 测试。仓库检查覆盖 Git 文件清单、PowerShell 编码、核心模块公开函数的类型标注与中文文档字符串，以及同一行多条语句。[界面尺度](editor/docs/DESIGN.md)检查覆盖间距、栅格、字号与行高配对、常见尺寸、颜色、断点与 JSX 直接字面量，动态计算、第三方主题映射和令牌语义仍需评审。配图示例用生产校验器核对，测试无需连接模型。
+
 ## 从源码构建和测试
 
 构建需要 Windows x64、Python 3.10+ 与 Pandoc Windows 安装版，建议使用 Pandoc 3.x 以应用完整图名规则。旧版 Pandoc 保留其原有的独立图片处理方式。构建脚本从 Pandoc 安装目录读取 `pandoc.exe` 和随附的许可证文件。
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e '.\core[build-exe]'
+.\.venv\Scripts\python.exe -m pip install -e '.\core[build-exe,test]'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-sidecar.ps1
 .\.venv\Scripts\python.exe -m unittest discover -s core\tests -v
 ```

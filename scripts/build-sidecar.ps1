@@ -6,7 +6,6 @@ param(
 )
 
 # Build the docflow CLI from core/. The reading editor runs it as a sidecar and its installer bundles this EXE.
-# All build output goes to out/ (see AGENTS.md).
 $ErrorActionPreference = 'Stop'
 $pythonExe = (Get-Command $Python -ErrorAction Stop).Source
 $pandocExe = (Resolve-Path -LiteralPath $Pandoc).Path
@@ -53,6 +52,22 @@ if (-not $sqliteDll) {
 
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
+    # Resolve traversal before PyInstaller can overwrite an existing destination.
+    $outRoot = [IO.Path]::GetFullPath((Join-Path $PWD.Path 'out'))
+    $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+    $Output = [IO.Path]::GetFullPath($Output)
+    if (-not $Output.StartsWith(($outRoot + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Sidecar output must be a subdirectory of out/.'
+    }
+    foreach ($destination in @($Output, (Join-Path $outRoot 'pyinstaller'))) {
+        $directory = [IO.DirectoryInfo]::new($destination)
+        while ($directory -and $directory.FullName.Length -ge $outRoot.Length) {
+            if ($directory.Exists -and ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Refusing linked build directory: $directory"
+            }
+            $directory = $directory.Parent
+        }
+    }
     $buildArgs = @(
         '--noconfirm', '--onefile', '--noupx', '--console',
         '--name', 'DocumentCraft-cli', '--distpath', $Output,

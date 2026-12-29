@@ -110,7 +110,8 @@ export function SettingsModal({ tab }: { tab: SettingsTab }) {
             </button>
           </header>
           {error && <p className="dc-status-line is-error">{error}</p>}
-          <div className="dc-settings-body">{TAB_CONTENT[tab]()}</div>
+          {/* 每页独立滚动，避免从长列表底部切页时跳过新页开头。 */}
+          <div key={tab} className="dc-settings-body">{TAB_CONTENT[tab]()}</div>
         </section>
       </div>
     </div>

@@ -37,6 +37,13 @@ ICONS = (
 )
 LIMITS = {"depth": 8, "blocks": 90, "children": 12, "across": 6, "links": 20}
 WORKERS = 3
+LIST_LIMITS = {
+    "detail": (3, 42),
+    "tags": (3, 12),
+    "labels": (LIMITS["children"] - 1, 12),
+    "quotes": (LIMITS["children"] - 1, 220),
+}
+MAX_WEIGHT = 8
 PNG_LIMIT = 16_000_000
 PIXEL_LIMIT = 30_000_000
 
@@ -83,22 +90,29 @@ def _guide() -> dict[str, str]:
     return dict(re.findall(r"^## (.+?)\n\n(.*?)(?=^## |\Z)", guide, re.M | re.S))
 
 
-def _spec_instructions(section: str) -> str:
+def _spec_instructions(section: str, layout: str) -> str:
+    """指定版式时只发送该行，复核使用已有规格，无需再发送生成样例。"""
     guide = _guide()
+    layouts = guide["版式示例"]
+    if layout != "auto":
+        layouts = "\n".join(
+            line for line in layouts.splitlines()
+            if not line.startswith("| `") or line.startswith(f"| `{layout}` ")
+        )
+    example = guide["组件示例"] if section == "单图生成" else ""
     vocabulary = {
         "组件": BLOCK_FIELDS, "通用字段": COMMON_FIELDS, "连线": LINK_FIELDS, "上限": LIMITS,
     }
-    definitions = json.dumps(vocabulary, ensure_ascii=False)
+    vocabulary["列表上限[项数,每项字数]"] = LIST_LIMITS
+    definitions = json.dumps(vocabulary, ensure_ascii=False, separators=(",", ":"))
     return (
-        f"{guide[section]}\n{guide['版式示例']}\n"
-        "组件和连线是 JSON 对象。组件另有必填 kind，取组件表的键。字段名末尾星号表示必填，"
-        "键名不带星号。blocks 为非空组件数组，weights 为非箭头子项对应的 1–8 整数比例数组，"
-        "columns 为 1–6 的整数，ratio 为 0–1 的数字，bool 为布尔值。"
-        "id 使用字母、数字、下划线或连字符，首字符为字母。enum 只取冒号后列出的一项。"
-        "detail 为最多 42 字的字符串，或最多三条这样的说明。tags 最多三项，每项最多 12 字。"
-        "labels 可用 null 跳过，数组长度为子项数减一，其余每项最多 12 字。"
-        "箭头和连线的 evidence 是可核对该关系的逐字引文。chain 的 evidence（quotes）是引文数组，"
-        "每对相邻子项按顺序各填一条，单条最多 220 字。引文只供校验，不显示在图中。\n"
+        f"{guide[section]}\n{layouts}\n{example}\n"
+        "组件和连线为对象，组件必填 kind（组件表键）。* 表示必填，输出键去掉星号。"
+        f"blocks 为非空组件数组，weights 给每个非箭头子项一个 1–{MAX_WEIGHT} 的整数权重。"
+        f"columns 为 1–{LIMITS['across']} 的整数，ratio 为 0–1 的数。"
+        "id 用英文字母开头，限 40 个英文字母、数字、下划线或连字符。enum 取一项。"
+        "detail 可用单个字符串或数组。chain 每对相邻子项依次给一条 evidence 引文，"
+        "labels 同序，可用 null 跳过。箭头和连线也须逐字引证方向，引文不显示。\n"
         f"{definitions}"
     )
 
@@ -221,11 +235,9 @@ class SpecValidator:
             if rule.startswith("text:"):
                 self.text(item, int(rule.split(":")[1]), field)
                 self.fragment(item, field)
-            elif rule in {"detail", "tags", "labels", "quotes"}:
+            elif rule in LIST_LIMITS:
                 values = [item] if rule == "detail" and isinstance(item, str) else item
-                limits = {"detail": (3, 42), "tags": (3, 12), "labels": (LIMITS["children"] - 1, 12),
-                          "quotes": (LIMITS["children"] - 1, 220)}
-                count, length = limits[rule]
+                count, length = LIST_LIMITS[rule]
                 if not isinstance(values, list) or len(values) > count:
                     raise ConversionError(f"{field}须为最多 {count} 项的列表。")
                 for entry in values:
@@ -249,7 +261,7 @@ class SpecValidator:
         elif rule == "ratio":
             valid = type(item) in (int, float) and 0 <= item <= 1
         else:
-            valid = isinstance(item, list) and all(type(number) is int and 1 <= number <= 8 for number in item)
+            valid = isinstance(item, list) and all(type(number) is int and 1 <= number <= MAX_WEIGHT for number in item)
         if not valid:
             raise ConversionError(f"{field}超出允许的值域（{rule}）。")
 
@@ -346,7 +358,7 @@ def _stage_model(settings: AISettings, options: dict, stage: str) -> AISettings:
 
 
 def _generate(settings: AISettings, context: dict, title: str, width: float) -> dict:
-    instructions = _spec_instructions("单图生成")
+    instructions = _spec_instructions("单图生成", context["layout"])
     for attempt in range(2):
         try:
             spec = request_json(settings, instructions, context)
@@ -373,7 +385,7 @@ def plan_figures(source: Path, settings: AISettings, options: dict) -> dict:
         payload = _plan_payload(blocks, cues, _report_outline(blocks))
         guide = _guide()
         instructions = f"{guide['规划']}\n{guide['版式示例']}\nJSON Schema:\n"
-        instructions += json.dumps(_plan_schema(), ensure_ascii=False)
+        instructions += json.dumps(_plan_schema(), ensure_ascii=False, separators=(",", ":"))
         plan = validate_plan(request_json(_stage_model(settings, options, "plannerModel"), instructions, payload))
         generator = _stage_model(settings, options, "figureModel")
 
@@ -413,7 +425,7 @@ def _review(settings: AISettings, context: dict, png: str, title: str, width: fl
     带着具体原因让它改一次，而不是直接放弃复核；第二次仍不过才抛出，调用方保留当前预览。
     复核模型常把文字改写得更顺口，但图内文字必须逐字摘自取证段落，所以重试反馈里说明这一点。
     """
-    instructions = _spec_instructions("视觉复核")
+    instructions = _spec_instructions("视觉复核", context["layout"])
     for attempt in range(2):
         try:
             response = request_json(settings, instructions, context, image=png)

@@ -42,10 +42,12 @@ export function PopupMenu({ x, y, entries, onClose }: PopupMenuProps) {
     window.addEventListener("mousedown", handlePointer);
     window.addEventListener("keydown", handleKey);
     window.addEventListener("blur", onClose);
+    window.addEventListener("resize", onClose);
     return () => {
       window.removeEventListener("mousedown", handlePointer);
       window.removeEventListener("keydown", handleKey);
       window.removeEventListener("blur", onClose);
+      window.removeEventListener("resize", onClose);
     };
   }, [onClose]);
 

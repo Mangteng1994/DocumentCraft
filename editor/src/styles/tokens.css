@@ -65,20 +65,24 @@
   --dc-font-document-serif: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", SimSun, Georgia, serif;
   --dc-font-mono: "Cascadia Mono", Consolas, "Courier New", monospace;
 
-  /* 字号 */
-  --dc-font-size-xs: 11px;
-  --dc-font-size-sm: 12px;
-  --dc-font-size-md: 13px;
+  /* 桌面界面文字角色，字号和行高成对使用。正文独立缩放。 */
+  --dc-font-size-caption: 11px;
+  --dc-leading-caption: 16px;
+  --dc-font-size-secondary: 12px;
+  --dc-leading-secondary: 16px;
+  --dc-font-size-control: 13px;
+  --dc-leading-control: 20px;
   --dc-font-size-ui: 14px;
+  --dc-leading-ui: 20px;
+  --dc-font-size-section: 15px;
+  --dc-leading-section: 20px;
+  --dc-font-size-dialog: 17px;
+  --dc-leading-dialog: 24px;
+  --dc-font-size-page: 20px;
+  --dc-leading-page: 28px;
+  --dc-font-size-display: 26px;
+  --dc-leading-display: 32px;
   --dc-font-size-body: 16px;
-  --dc-font-size-h1: 26px;
-  --dc-font-size-h2: 23px;
-  --dc-font-size-h3: 20px;
-  --dc-font-size-h4: 18px;
-  --dc-font-size-h5: 17px;
-  --dc-font-size-h6: 16px;
-  --dc-font-size-title: 15px;
-  --dc-font-size-welcome: 30px;
 
   /* 文档排版（DC-067）：取自思源笔记轻量 Markdown 编辑器所用 Vditor 的 vditor-reset，
      标题与代码按正文字号的比例缩放，正文字号改变时层级关系不变。 */
@@ -99,18 +103,15 @@
   --dc-font-weight-heading: 700;
 
   /* 行高 */
-  --dc-line-height-tight: 1.3;
-  --dc-line-height-ui: 1.45;
   --dc-line-height-body: 1.625;             /* 思源 protyle 段落行高 */
   --dc-line-height-body-compact: 1.45;
   --dc-line-height-body-loose: 1.85;
   --dc-line-height-heading: 1.25;
   --dc-line-height-code: 1.5;
 
-  /* 间距 */
+  /* 间距以 4 为步长，2 仅用于图标、紧凑控件和细部对齐。 */
   --dc-space-2xs: 2px;
   --dc-space-xs: 4px;
-  --dc-space-sm: 6px;
   --dc-space-md: 8px;
   --dc-space-lg: 12px;
   --dc-space-xl: 16px;
@@ -121,7 +122,7 @@
   --dc-space-editor-margin-medium: 40px;
   --dc-space-editor-margin-large: 64px;
   --dc-indent-outline: 12px;
-  --dc-indent-tree: 14px;
+  --dc-indent-tree: 16px;
   /* 文档块间距（DC-067）：段落、列表、表格、代码块之间统一一档，标题上方加大一档 */
   --dc-space-block: 16px;
   --dc-space-heading-top: 24px;
@@ -135,11 +136,13 @@
 
   /* 尺寸 */
   --dc-size-ribbon: 44px;
-  --dc-size-header: 40px;
+  --dc-size-header: 44px;
   --dc-size-statusbar: 24px;
   --dc-size-sidebar: 260px;
   --dc-size-sidebar-min: 180px;
   --dc-size-panel: 360px;
+  --dc-size-panel-min: 280px;
+  --dc-size-reading-min: 320px;
   --dc-size-locator: 52px;                  /* 搜索结果里「第 12 页」这类位置说明的最小宽度 */
   --dc-size-progress: 6px;                  /* 进度条高度 */
   --dc-size-log-max-height: 168px;          /* 压缩逐文件日志的最大高度 */
@@ -148,21 +151,21 @@
   --dc-size-doc-tab-active-min: calc(var(--dc-size-doc-tab-min) + var(--dc-size-icon-button) + var(--dc-space-xs));
   --dc-size-doc-tab-max: 220px;
   --dc-size-workspace-menu: 320px;
-  --dc-size-control: 30px;
+  --dc-size-control: 32px;
   --dc-size-icon-button: 28px;
   --dc-size-ribbon-button: 32px;
   --dc-size-document: 920px;                /* 编辑区页面宽度：标准 */
   --dc-size-document-narrow: 720px;
   --dc-size-document-wide: 1120px;
   --dc-size-dialog: 520px;
-  --dc-size-settings: 860px;
+  --dc-size-settings: 864px;
   --dc-size-settings-height: 600px;
-  --dc-size-settings-nav: 200px;
+  --dc-size-settings-nav: 208px;
   --dc-size-figure-preview: 432px;
   --dc-size-figure-field: 120px;
   --dc-size-input-area: 96px;
   --dc-size-composer-max: 220px;
-  --dc-size-tree-row: 26px;
+  --dc-size-tree-row: 28px;
   --dc-size-tree-header-content-max: 100%; /* 窄侧栏的文件名与工具栏限制在头部可用宽度内 */
   --dc-size-menu: 220px;
   --dc-size-popover: 420px;
@@ -180,9 +183,9 @@
   --dc-size-document-search-input-min: 120px;
   --dc-size-scrollbar: 10px;
   --dc-size-toggle-width: 40px;
-  --dc-size-toggle-height: 22px;
-  --dc-size-toggle-knob: 18px;
-  --dc-size-toggle-travel: 18px;
+  --dc-size-toggle-height: 24px;
+  --dc-size-toggle-knob: 20px;
+  --dc-size-toggle-travel: 16px;
   --dc-size-chat-bubble-max: 90%;
   --dc-offset-follow-button: 160px;
 
@@ -220,7 +223,36 @@
   --dc-easing-standard: cubic-bezier(0.2, 0, 0, 1);
 
   /* 响应式断点（媒体查询见 app.css） */
+  --dc-viewport-width: 100vw;
   --dc-breakpoint-narrow: 960px;
+  --dc-breakpoint-form: 560px;
+  --dc-breakpoint-outline: 288px;
+
+  /* 固定轨道配合可收缩的内容列。设置项按 24 份分为 14 和 10。 */
+  --dc-grid-shell: var(--dc-size-ribbon) minmax(0, 1fr);
+  --dc-grid-rows: minmax(0, 1fr) var(--dc-size-statusbar);
+  --dc-grid-narrow: var(--dc-size-sidebar-min) minmax(0, 1fr);
+  --dc-grid-settings: var(--dc-size-settings-nav) minmax(0, 1fr);
+  --dc-grid-form: minmax(0, 14fr) minmax(0, 10fr);
+  --dc-grid-stack: minmax(0, 1fr);
+  --dc-grid-color: var(--dc-size-control) var(--dc-size-hex-input) minmax(0, 1fr);
+  --dc-grid-color-action: var(--dc-grid-color) var(--dc-size-icon-button);
+  --dc-grid-figure: minmax(0, var(--dc-size-figure-field)) minmax(0, 1fr);
+  --dc-grid-properties: var(--dc-size-props-label) minmax(0, 1fr);
+}
+
+/* 拖动时宽度写在工作台元素上，必须在这里解析，避免根节点提前取默认值。 */
+.dc-workbench {
+  /* 仅限制实际轨道，不改动已保存的偏好，窗口变宽后自动恢复。 */
+  --dc-side-budget: calc(100% - var(--dc-size-reading-min));
+  --dc-left-track: min(var(--dc-sidebar-width, var(--dc-size-sidebar)), var(--dc-side-budget));
+  --dc-grid-workbench: var(--dc-left-track) minmax(0, 1fr);
+  --dc-grid-panels: var(--dc-left-track) minmax(0, 1fr) var(--dc-right-track);
+}
+
+.dc-workbench.has-panel {
+  --dc-left-track: min(var(--dc-sidebar-width, var(--dc-size-sidebar)), var(--dc-side-budget) - var(--dc-size-panel-min));
+  --dc-right-track: min(var(--dc-panel-width, var(--dc-size-panel)), var(--dc-side-budget) - var(--dc-left-track));
 }
 
 /* Obsidian 默认深色主题 */

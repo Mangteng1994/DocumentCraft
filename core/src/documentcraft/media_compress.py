@@ -25,7 +25,10 @@ import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
 
 from .templates import ConversionError
 
@@ -267,7 +270,7 @@ def optimize_png(data: bytes, lossy: bool) -> bytes | str:
     return oxipng.optimize_from_memory(candidate, level=2, strip=oxipng.StripChunks.safe())
 
 
-def luma_table_sum(image) -> int:
+def luma_table_sum(image: Image) -> int:
     """JPEG 亮度量化表之和，越大表示压得越狠。取不到时返回 0。"""
     tables = getattr(image, "quantization", None)
     if not tables or 0 not in tables:

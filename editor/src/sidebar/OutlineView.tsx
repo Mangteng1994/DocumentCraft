@@ -267,35 +267,37 @@ export function OutlineView() {
             <X size={iconSize.sm} />
           </button>
         )}
-        <button
-          type="button"
-          className={`dc-icon-button${headingNumbers ? " is-filled" : ""}`}
-          aria-label="标题编号"
-          aria-pressed={headingNumbers}
-          title={headingNumbers ? "隐藏标题编号" : "显示标题编号（1、1.1、1.1.1、1.1.1.1）"}
-          onClick={() => updateEditor("editor", { headingNumbers: !headingNumbers })}
-        >
-          <ListOrdered size={iconSize.sm} />
-        </button>
-        <button
-          type="button"
-          className="dc-icon-button"
-          aria-label="折叠到级别"
-          aria-haspopup="menu"
-          title="折叠到级别：只留一级、二级或三级标题"
-          onClick={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            setFoldMenu({ x: rect.left, y: rect.bottom });
-          }}
-        >
-          <ListChevronsDownUp size={iconSize.sm} />
-        </button>
-        <button type="button" className="dc-icon-button" aria-label="全部折叠" title="全部折叠" onClick={collapseAll}>
-          <ChevronsDownUp size={iconSize.sm} />
-        </button>
-        <button type="button" className="dc-icon-button" aria-label="全部展开" title="全部展开" onClick={expandAll}>
-          <ChevronsUpDown size={iconSize.sm} />
-        </button>
+        <div className="dc-outline-actions" role="group" aria-label="大纲操作">
+          <button
+            type="button"
+            className={`dc-icon-button${headingNumbers ? " is-filled" : ""}`}
+            aria-label="标题编号"
+            aria-pressed={headingNumbers}
+            title={headingNumbers ? "隐藏标题编号" : "显示标题编号（1、1.1、1.1.1、1.1.1.1）"}
+            onClick={() => updateEditor("editor", { headingNumbers: !headingNumbers })}
+          >
+            <ListOrdered size={iconSize.sm} />
+          </button>
+          <button
+            type="button"
+            className="dc-icon-button"
+            aria-label="折叠到级别"
+            aria-haspopup="menu"
+            title="折叠到级别：只留一级、二级或三级标题"
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setFoldMenu({ x: rect.left, y: rect.bottom });
+            }}
+          >
+            <ListChevronsDownUp size={iconSize.sm} />
+          </button>
+          <button type="button" className="dc-icon-button" aria-label="全部折叠" title="全部折叠" onClick={collapseAll}>
+            <ChevronsDownUp size={iconSize.sm} />
+          </button>
+          <button type="button" className="dc-icon-button" aria-label="全部展开" title="全部展开" onClick={expandAll}>
+            <ChevronsUpDown size={iconSize.sm} />
+          </button>
+        </div>
       </div>
       {visibleTree.length > 0 ? (
         <ul className="dc-outline-tree" role="tree" ref={listRef}>

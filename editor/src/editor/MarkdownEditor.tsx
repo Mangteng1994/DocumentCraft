@@ -4,6 +4,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/core";
+import { isHistoryTransaction } from "@tiptap/pm/history";
+import { Selection } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { createExtensions } from "./extensions";
 import { differsFromClean, extractDocumentHeadings, getEditor, setEditor } from "./editorHandle";
@@ -83,8 +85,22 @@ export function MarkdownEditor() {
           return false;
         },
         // 右键弹出编辑区菜单（插入表格、表格行列、批注、Copilot）。
-        contextmenu: (_view, event) => {
+        contextmenu: (view, event) => {
           event.preventDefault();
+          // WebView2 右键不会自动移动编辑器光标。表格命令必须作用于命中的单元格，
+          // 但在已有选区内右键要保留选中文字和跨单元格选区。
+          const cell = event.target instanceof Element ? event.target.closest("td, th") : null;
+          const { selection, doc } = view.state;
+          const origin = view.domAtPos(selection.head).node;
+          const originElement = origin instanceof Element ? origin : origin.parentElement;
+          const previousCell = originElement?.closest("td, th");
+          if (cell || previousCell) {
+            const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
+            if (hit && !selection.ranges.some(({ $from, $to }) => hit.pos >= $from.pos && hit.pos <= $to.pos)) {
+              const next = Selection.near(doc.resolve(hit.pos));
+              view.dispatch(view.state.tr.setSelection(next));
+            }
+          }
           useAppStore.getState().setContextMenu({ x: event.clientX, y: event.clientY });
           return true;
         },
@@ -111,13 +127,16 @@ export function MarkdownEditor() {
         refreshOutline(changed);
       }, OUTLINE_DELAY_MS);
     },
-    onUpdate: () => {
+    onUpdate: ({ transaction }) => {
       const store = useAppStore.getState();
-      // 首次变化时才比较规范化后的内容，连续输入时复用未保存状态。
-      if (!store.dirty && !differsFromClean()) {
+      // 撤销和重做均可能回到已保存版本。连续输入仍跳过全文序列化。
+      if (store.dirty && !isHistoryTransaction(transaction)) {
         return;
       }
-      store.setDirty(true);
+      const dirty = differsFromClean();
+      if (dirty !== store.dirty) {
+        store.setDirty(dirty);
+      }
     },
   });
 

@@ -6,6 +6,14 @@
 
 ## Must
 
+**DC-011 桌面验收（Must，所列场景已验收）**　720×480 至 1440×900 验收工作台、九个设置页、弹窗和交互。状态栏（DC-056）不撑高页面，十条最近记录（DC-049）首尾可达，大纲筛选不越界，双栏拖动（DC-055）保留正文，子菜单（DC-044）在视口内。直接右键表格可操作，撤销回原稿时页签（DC-054）清除未保存标记。设置切页复位，更新日志按钮不压缩。实现见 editor/src/styles、sidebar/OutlineView.tsx（DC-031）、editor/EditorContextMenu.tsx、editor/MarkdownEditor.tsx、components/PopupMenu.tsx、features/settings/SettingsModal.tsx 及 editor/tools/layout-contract.mjs。Windows Tauri 调试窗口实测打开临时样例、缩窗、大纲折叠、表格右键插行与撤销。Edge 模拟 IPC 七档宽度共 107 个布局与 57 个交互画面，页面级溢出均为 0，含逐画面复核共 1431 项断言通过。仓库和界面 Lint、tsc 与 Vite 构建通过。报告 out/visual/index.html。未验收安装包、真实外发及更新安装。
+
+**DC-011 全站界面尺度（Must，已实现，静态检查通过）**　以 Apple HIG 为主，统一桌面壳、侧栏、表单、弹窗与工具面板的间距、字号和栅格。窄设置窗改为上下排列，保留文档与印刷尺寸。八档界面字号与行高、七档间距及十二种栅格见 editor/src/styles/tokens.css、app.css、features/figures/lab/lab.css。editor/tools/layout-contract.mjs 与 lint-ui.mjs 校验定义和引用。规范取舍见 editor/docs/DESIGN.md。仓库 Lint、界面 Lint、tsc --noEmit 通过。桌面视觉与交互结果见上方 DC-011 桌面验收。
+
+**DC-090 工程规则自动化（Must，已实现，部分验收）**　仓库结构、构建输出、核心公开函数、界面令牌（DC-011）与配图 Skill（DC-061）由本地和 CI 检查。违规须定位到文件，配图示例须通过实际校验器。core/tools/lint_repo.py、editor/tools/lint-ui.mjs、tsc --noEmit 及 scripts/build-sidecar.ps1 语法检查通过。配图约束见 core/tests/test_figure_guide.py，Windows CI 见 .github/workflows/checks.yml。单元测试、构建路径拦截和远程 CI 未测试。
+
+**DC-001 公式编号（Must，CLI 已验收）**　独立块公式末尾的 `\tag{编号}` 应在严格模式下导出为可编辑公式和右侧编号。以 5-4、5-16、5-21 为基准，核对编号顺序、公式结构和源文件不变，其他无效命令仍应报错。实现见 core/src/documentcraft/equations.py 和 converter.py。Pandoc 3.10 配合内置模板的基线退出码为 3，修复后 CLI 返回 0，三条 OMML 与无编号对照组规范化 XML 一致。core/tests 共 17 项通过，未验证 WPS 视觉排版。
+
 **0.4.9 修订发布（DC-001、DC-038）**　用户确认试用通过。GitHub Release 使用相同的 Windows x64 试用包，更新签名、公网自动更新清单和安装包 SHA-256 已核对。标签 `v0.4.9` 指向提交 `32ab7de`。已安装 0.4.9 的用户可手动覆盖安装。
 
 **DC-038 本地安装包的 Windows 加载器（Must，已修复并重新打包）**　本地试用包与正式包通过同一 MSVC 入口构建；从安装包提取的编辑器不依赖 WebView2Loader.dll 和 libunwind.dll，随包转换组件包含 SVG 双格式修改。实现见 `scripts/bundle-editor.ps1` 和 `editor/src-tauri/build.rs`。已从 0.4.9 试用包提取编辑器，核对 PE 导入表及转换组件、模板哈希；安装和启动未测试。
@@ -53,7 +61,7 @@
 | DC-003 | 完整模板 | 在唯一正文锚点处插入内容，保留前后固定正文、封面和分节 | 已实现 · OOXML 模板为主文档，合并生成内容 |
 | DC-004 | CLI 和文件保护 | 支持明确输入、模板、输出和模式，失败时返回非零状态，默认保护已有输出 | 已实现 · `docflow md-to-word` |
 | DC-010 | 科研报告配图 | 自动配图区分缺图、新增、实图和待确认；按实际标题层级盘点总览、场景和细图；插入位置独立于取证范围；逐节记录未单独出图的理由，区分规划遗漏、候选校验和绘制失败。蓝图重建支持分层架构、三栏路线和时间轴 | 已实现 · `illustration.py`、`ai.py`。前一版去图稿实跑识别 32 处引用，13 个候选均回插，已对照旧版 19 图；本轮补强未测试 |
-| DC-011 | 界面 100% tokenized | 界面自定义设计值全部通过语义 design tokens 引用，规则见 AGENTS.md | 已实现 · 阅读编辑器的令牌定义在 `editor/src/styles/tokens.css`、`tokens.ts`，组件样式只引用 token；断点因 CSS 媒体查询限制在注释中对应 `--dc-breakpoint-narrow` |
+| DC-011 | 界面 100% tokenized | 界面自定义设计值全部通过语义 design tokens 引用，静态检查见 editor/tools/lint-ui.mjs | 已实现 · 阅读编辑器的令牌定义在 `editor/src/styles/tokens.css`、`tokens.ts`，组件样式只引用 token；媒体查询断点由静态检查核对 `--dc-breakpoint-narrow` |
 | DC-012 | Windows x64 单文件 EXE | 仅复制 EXE 即可在 PATH 无 Python 和 Pandoc 的环境中运行转换 | 样例已验收（旧版） · 桌面单文件 EXE 已由阅读编辑器取代；`scripts/build-sidecar.ps1` 只打包 `out/sidecar/DocumentCraft-cli.exe`，作为编辑器 sidecar |
 | DC-014 | 「我的文档模板」样式转换 | 中文语言标签可转换，模板的题目、图名、表名、图片及表格文字样式生效，保留标题编号定义并生成目录域；各节的普通正文统一使用模板的「正文」样式 | 正文样式修复已实现并打包 · `core/src/documentcraft/templates.py`；本次修复未测试 |
 | DC-015 | 转换桌面界面 | 双击同一 EXE 可选择源文件、模板和输出，并在界面完成转换 | 已被 DC-029 取代 · tkinter 桌面界面已移除，转换入口见 DC-032 |

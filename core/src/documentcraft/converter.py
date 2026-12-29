@@ -15,10 +15,12 @@ from uuid import uuid4
 from zipfile import BadZipFile
 
 from docx import Document
+from docx.document import Document as DocxDocument
 from docx.opc.exceptions import PackageNotFoundError
 from lxml.etree import XMLSyntaxError
 
 from .captions import normalize_captions
+from .equations import format_equations, prepare_equations
 from .review_notes import ReviewNote, mark_paragraphs, write_notes
 from .svg_images import SvgDrawing, embed_svg_images, prepare_preview
 from .templates import (
@@ -185,7 +187,7 @@ def _publish_docx(staged: Path, output: Path, overwrite: bool) -> None:
             pending.unlink(missing_ok=True)
 
 
-def open_docx(path: Path):
+def open_docx(path: Path) -> DocxDocument:
     """打开 DOCX，将包结构异常转换为可读的诊断。"""
     try:
         return Document(path)
@@ -285,6 +287,7 @@ def convert(
     if notes:
         prefix = "DCNote" + uuid4().hex[:16]
         ast, marked = mark_paragraphs(ast, notes, prefix)
+    ast, equation_numbers = prepare_equations(ast)
     ast = normalize_captions(ast, annotation_prefix=prefix)
 
     # 在系统临时目录完成转换，网络共享的子目录可能没有继承写入权限。
@@ -301,6 +304,8 @@ def convert(
         )
         generated = open_docx(staged)
         styles_changed = apply_template_styles(master, generated)
+        if equation_numbers:
+            format_equations(generated, equation_numbers)
         footnotes_repaired = repair_generated_footnotes(generated)
         if drawings:
             embed_svg_images(generated, drawings)
@@ -314,7 +319,7 @@ def convert(
             except (KeyError, ValueError, XMLSyntaxError) as error:
                 raise ConversionError(f"无法将正文合并到完整模板\n{error}") from error
             open_docx(staged)
-        elif drawings or footnotes_repaired or styles_changed or generate_toc or marked:
+        elif equation_numbers or drawings or footnotes_repaired or styles_changed or generate_toc or marked:
             if generate_toc:
                 request_field_updates(generated)
             if marked:

@@ -446,6 +446,7 @@ def ai_login() -> dict:
 
 
 def ai_logout() -> dict:
+    """退出当前 AI 账号并返回操作状态。"""
     from .siwc import sign_out
 
     sign_out()

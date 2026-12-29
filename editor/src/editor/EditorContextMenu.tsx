@@ -38,6 +38,34 @@ const TABLE_ITEMS: { label: string; action: TableAction }[] = [
   { label: "删除表格", action: "deleteTable" },
 ];
 
+/** 依据已渲染的子菜单尺寸翻转方向，底部空间不足时向上平移。 */
+function Submenu({ entries, onDone }: { entries: MenuEntry[]; onDone: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    const anchor = menu?.parentElement;
+    if (!menu || !anchor) {
+      return;
+    }
+    const row = anchor.getBoundingClientRect();
+    const viewport = document.documentElement;
+    const room = viewport.clientWidth - row.right;
+    const left = room < menu.offsetWidth && row.left > room;
+    menu.classList.toggle("is-left", left);
+    // 长命令可能在两边都放不下。先换行，再按实际高度计算偏移。
+    const available = Math.floor(left ? row.left : room);
+    menu.style.setProperty("--dc-menu-room", `${available}px`);
+    const offset = Math.min(0, viewport.clientHeight - row.top - menu.offsetHeight);
+    menu.style.top = `${Math.max(-row.top, offset)}px`;
+  }, []);
+  return (
+    <div ref={ref} className="dc-submenu">
+      <MenuList entries={entries} onDone={onDone} />
+    </div>
+  );
+}
+
+/** 编辑区与文件树共享菜单，子菜单按当前窗口定位。 */
 export function MenuList({ entries, onDone }: { entries: MenuEntry[]; onDone: () => void }) {
   const hotkeys = useSettings((state) => state.settings.hotkeys);
   const [openIndex, setOpenIndex] = useState<number | null>(null);
@@ -70,9 +98,7 @@ export function MenuList({ entries, onDone }: { entries: MenuEntry[]; onDone: ()
               {entry.submenu && <ChevronRight size={iconSize.sm} />}
             </button>
             {entry.submenu && openIndex === index && (
-              <div className="dc-submenu">
-                <MenuList entries={entry.submenu} onDone={onDone} />
-              </div>
+              <Submenu entries={entry.submenu} onDone={onDone} />
             )}
           </li>
         );
@@ -120,10 +146,12 @@ export function EditorContextMenu() {
     window.addEventListener("mousedown", handlePointer);
     window.addEventListener("keydown", handleKey);
     window.addEventListener("blur", close);
+    window.addEventListener("resize", close);
     return () => {
       window.removeEventListener("mousedown", handlePointer);
       window.removeEventListener("keydown", handleKey);
       window.removeEventListener("blur", close);
+      window.removeEventListener("resize", close);
     };
   }, [menu]);
 

@@ -317,7 +317,7 @@ def request_json(settings: AISettings, instructions: str, payload: object, *, im
 
 def analyze(settings: AISettings, report: dict) -> dict:
     """通过选定连接分析完整报告并解析图位计划。"""
-    instructions = INSTRUCTIONS + "\nJSON Schema:\n" + json.dumps(PLAN_SCHEMA)
+    instructions = INSTRUCTIONS + "\nJSON Schema:\n" + json.dumps(PLAN_SCHEMA, ensure_ascii=False, separators=(",", ":"))
     result = request_json(settings, instructions, report)
     if not all(isinstance(result.get(key), list) for key in ("diagrams", "covered", "issues")):
         raise ConversionError("分析计划缺少图示、实图覆盖或问题列表。")

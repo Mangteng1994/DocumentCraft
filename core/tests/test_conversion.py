@@ -130,6 +130,58 @@ class ConversionTests(unittest.TestCase):
         for reference in body.xpath(".//a:blip/@r:embed"):
             self.assertEqual(document.part.related_parts[reference].blob, PNG)
 
+    def test_equation_numbers(self):
+        """两种模板均保留公式结构、顺序和编号，跳过未编号公式及代码。"""
+        sample = r"""$$
+\beta = \left( A^{T}A \right)^{-1}A^{T}Y
+\tag{5-4}
+$$
+
+$$x$$
+
+$$C=S\times F_w\times F_g\times F_p\tag{5-16}$$
+
+$$
+\overline{V}(t)=\frac{1}{n}\sum_{i=1}^{n}V_i(t),\quad \Delta V(t)=\max_i V_i(t)-\min_i V_i(t),\quad \Delta V_d(t)=\overline{V}(t)-V_d
+\tag{5-21}
+$$
+
+~~~tex
+\tag{example}
+~~~
+"""
+        for anchor in ("", "placeholder"):
+            with self.subTest(anchor=anchor):
+                directory = self.directory / (anchor or "style")
+                source, template, output = make_fixture(directory, anchor)
+                source.write_text(sample, encoding="utf-8")
+                original = source.read_bytes()
+                self.cli(source, template, output)
+                self.assertEqual(source.read_bytes(), original)
+                body = Document(output).element.body
+                rows = body.xpath(".//w:p[.//m:oMath]")
+                self.assertEqual(len(rows), 4)
+                labels = [row.xpath(".//w:t/text()") for row in rows]
+                self.assertEqual(labels, [["(5-4)"], [], ["(5-16)"], ["(5-21)"]])
+                for row in (rows[0], rows[2], rows[3]):
+                    self.assertEqual(row.xpath("./w:pPr/w:tabs/w:tab/@w:val"), ["center", "right"])
+                    self.assertEqual(len(row.xpath("./w:r/w:tab")), 2)
+                self.assertTrue(rows[0].xpath(".//m:sSup"))
+                self.assertTrue(rows[2].xpath(".//m:sSub"))
+                self.assertTrue(rows[3].xpath(".//m:f"))
+                self.assertTrue(rows[3].xpath(".//m:nary"))
+                self.assertEqual(len(rows[3].xpath(".//m:limLow")), 2)
+                self.assertIn(r"\tag{example}", "".join(body.xpath(".//w:t/text()")))
+                self.assertNotIn("DCEquation", body.xml)
+
+    def test_invalid_numbered_math(self):
+        """编号处理不能掩盖公式正文的 Pandoc 警告。"""
+        source, template, output = make_fixture(self.directory, "")
+        source.write_text(r"$$\unknowncommand{x}\tag{5-4}$$", encoding="utf-8")
+        report = self.cli(source, template, output, status=1)
+        self.assertIn("unknowncommand", report["message"])
+        self.assertFalse(output.exists())
+
     def test_style_template(self):
         source, template, output = make_fixture(self.directory, "")
         report = self.cli(source, template, output)
