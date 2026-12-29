@@ -52,17 +52,26 @@ function installed(target, previous = 0) {
 
 /** 等待真实的 WebView2 页面，安装重启期间调试端口会暂时断开。 */
 async function openEditor() {
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 40; i++) {
     await sleep(1000);
     const targets = await fetch(endpoint + "/json/list").then(r => r.json()).catch(() => []);
-    if (!targets.some(t => t.url.includes("tauri.localhost"))) {
+    if (i === 5 || i === 25) {
+      console.log("窗口", targets.map(t => [t.type, t.title, t.url]));
+      console.log(ps("Get-Process documentcraft-editor,msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Id,Name,Responding,MainWindowTitle; Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object { $_.CommandLine -split ' ' | Where-Object { $_ -like '--remote-debugging*' } }; Write-Output 'end'"));
+    }
+    if (!targets.some(t => t.type === "page" || t.type === "webview")) {
       continue;
     }
     const browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
-    const page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().includes("tauri.localhost"));
-    assert.ok(page);
+    const [page] = browser.contexts().flatMap(c => c.pages());
+    assert.ok(page, JSON.stringify(targets.map(t => t.type)));
+    console.log("WebView2", page.url());
     page.setDefaultTimeout(15000);
-    await button(page, "设置").waitFor();
+    await button(page, "设置").waitFor().catch(async error => {
+      console.log(await page.locator("body").innerText());
+      await screenshot(page, "startup");
+      throw error;
+    });
     return page;
   }
   throw new Error("未检测到编辑器窗口");
@@ -122,10 +131,10 @@ const dir = installed(initial);
 ps("$k='HKCU:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'; " +
    "New-Item $k -Force | Out-Null; New-ItemProperty $k -Name '" + exe + "' -Value '--remote-debugging-port=9223' -Force");
 const app = spawn(join(dir, exe), [], {
-  stdio: "ignore",
-  windowsHide: true,
+  stdio: "inherit",
   env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9223" },
 });
+app.on("exit", code => console.log("初始进程退出码", code));
 app.unref();
 let page;
 try {
