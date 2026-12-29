@@ -6,6 +6,14 @@
 
 ## Must
 
+**0.4.10 交付（DC-038，Must，发布准备中）** 同步桌面版本为 0.4.10，推送 main 与新版本标签。正式版须能匿名获取同一安装包与更新清单，公钥验签通过。保留 0.4.9 和原有签名体系，安装和 WPS 版面另行验收。
+
+**DC-038 Windows 持续交付（Must，已实现，未测试）** [工作流](.github/workflows/release.yml) 调用同提交 CI，手动运行仅生成试用包，主分支历史中的新版本标签才进入签名发布。由 scripts/bundle-editor.ps1、scripts/publish-release.ps1 与 core/tools/delivery.py 处理候选包、解包转换、签名复验、草稿回读和公开下载复核。版本、提交或摘要不符须阻断发布。已回读 GitHub 的 release 环境，仅允许 v* 标签。尚未上传密钥或发布。core/tests/test_cd.py、云端工作流与安装升级未测试。见 [发布说明](README.md#github-actions-持续交付)。
+
+**DC-091（Must，部分验收）** 目标为全项目提速 100 倍、保功能减半、历史修复属性化、隐式约束证明或反例。第二轮在 documentSearch.ts、workspace.rs、textindex.rs、converter.py、ai.py 等合并重复处理。相对本轮起点，长单段未命中快 418 倍，5 万文件索引搜索快 1.74 倍，完整混合导出快 1.11 倍。源码非空行 39,751 → 39,787 → 39,711。新增三个边界反例及回归。Python 36 通过，Rust 55 通过 6 跳过，Edge 54 组、前端构建及检查通过。四个全量目标仍未达成，详见 [第二轮证据](editor/docs/INVARIANTS.md#第二轮验证)。
+
+**DC-054、085、001、063、090（Must，P0 部分验收）**　按专业评估 A1–A5 验证外改冲突、图片改名强停恢复、公式交稿、资料外发及安装升级。分别以文件内容、引用完整性、真实排版、请求范围、签名和恢复记录判断，不以编译代替验收。实现见 workspace.rs、image_rename/、equations.py、chatClient.ts、editor_api.py、updaterStore.ts、发布脚本。双进程 20 轮、保存 100 例、恢复 6 例及 WPS 六稿实测。Python 23 通过，Rust 47 通过、5 跳过。独立 Word、完整联网审计、正式安装升级未通过验收。[证据与限制](editor/docs/P0_VERIFICATION.md)。
+
 **DC-011 桌面验收（Must，所列场景已验收）**　720×480 至 1440×900 验收工作台、九个设置页、弹窗和交互。状态栏（DC-056）不撑高页面，十条最近记录（DC-049）首尾可达，大纲筛选不越界，双栏拖动（DC-055）保留正文，子菜单（DC-044）在视口内。直接右键表格可操作，撤销回原稿时页签（DC-054）清除未保存标记。设置切页复位，更新日志按钮不压缩。实现见 editor/src/styles、sidebar/OutlineView.tsx（DC-031）、editor/EditorContextMenu.tsx、editor/MarkdownEditor.tsx、components/PopupMenu.tsx、features/settings/SettingsModal.tsx 及 editor/tools/layout-contract.mjs。Windows Tauri 调试窗口实测打开临时样例、缩窗、大纲折叠、表格右键插行与撤销。Edge 模拟 IPC 七档宽度共 107 个布局与 57 个交互画面，页面级溢出均为 0，含逐画面复核共 1431 项断言通过。仓库和界面 Lint、tsc 与 Vite 构建通过。报告 out/visual/index.html。未验收安装包、真实外发及更新安装。
 
 **DC-011 全站界面尺度（Must，已实现，静态检查通过）**　以 Apple HIG 为主，统一桌面壳、侧栏、表单、弹窗与工具面板的间距、字号和栅格。窄设置窗改为上下排列，保留文档与印刷尺寸。八档界面字号与行高、七档间距及十二种栅格见 editor/src/styles/tokens.css、app.css、features/figures/lab/lab.css。editor/tools/layout-contract.mjs 与 lint-ui.mjs 校验定义和引用。规范取舍见 editor/docs/DESIGN.md。仓库 Lint、界面 Lint、tsc --noEmit 通过。桌面视觉与交互结果见上方 DC-011 桌面验收。

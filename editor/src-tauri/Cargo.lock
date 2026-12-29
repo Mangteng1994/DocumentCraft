@@ -939,11 +939,13 @@ dependencies = [
 
 [[package]]
 name = "documentcraft-editor"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
+ "base64 0.21.7",
  "chardetng",
  "clipboard-win",
  "encoding_rs",
+ "minisign-verify",
  "pdf-extract",
  "serde",
  "serde_json",
@@ -953,6 +955,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-updater",
+ "tempfile",
  "trash",
  "zip 2.6.1",
 ]

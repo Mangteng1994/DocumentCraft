@@ -2,6 +2,7 @@
  * 前端调用 Tauri 命令与 docflow sidecar 的入口。
  */
 
+import { getSettings } from "./settings/settingsStore";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 export interface TreeNode {
@@ -144,8 +145,17 @@ export function readText(path: string): Promise<string> {
   return invoke<string>("read_text", { path });
 }
 
-export function writeText(path: string, content: string): Promise<void> {
-  return invoke<void>("write_text", { path, content });
+/** 冲突副本必须是新文件，不能覆盖第三方内容。 */
+export function saveCopy(path: string, content: string): Promise<void> {
+  return invoke<void>("save_copy", { path, content });
+}
+
+export function readOriginal(path: string): Promise<string> {
+  return invoke<string>("read_original", { path });
+}
+
+export function writeText(path: string, content: string, expected?: string): Promise<void> {
+  return invoke<void>("write_text", { path, content, expected });
 }
 
 /** 内置 Word 模板（我的文档模板）的路径。 */
@@ -180,6 +190,11 @@ export function newJobId(prefix: string): string {
 
 /** 运行一次 docflow 子命令并解析 JSON 结果。status 为 error 时抛出其消息。 */
 export async function docflow<T>(args: string[], options: DocflowOptions = {}): Promise<T> {
+  const requiresNetwork = args[0] === "illustrate" || args[0] === "assistant" || args[0] === "chat"
+    || (args[0] === "ai" && !["status", "save"].includes(args[1]));
+  if (requiresNetwork && getSettings().update.offline) {
+    throw new Error("本地模式已阻止联网，可在设置中关闭本地模式。");
+  }
   const job = options.job ?? newJobId("docflow");
   const input = options.input === undefined ? null : JSON.stringify(options.input);
   const output = await invoke<string>("docflow_run", {
@@ -192,7 +207,7 @@ export async function docflow<T>(args: string[], options: DocflowOptions = {}): 
 }
 
 /** 通过复用的 sidecar 读写当前文档的 SQLite 批注。 */
-export async function requestNotes<T>(action: "list" | "add" | "update" | "delete", source: string, payload?: unknown, id?: string): Promise<T> {
+export async function requestNotes<T>(action: "snapshot" | "list" | "add" | "update" | "delete", source: string, payload?: unknown, id?: string): Promise<T> {
   const output = await invoke<string>("notes_request", { request: { action, source, payload, id } });
   return parseDocflowResult<T>(output);
 }
@@ -222,6 +237,9 @@ export interface StreamHandle {
  * 某行为 {"status": "error"} 时，done 以其消息拒绝。
  */
 export function docflowStream(args: string[], onLine: (value: unknown) => void, options: DocflowOptions = {}): StreamHandle {
+  if (args[0] !== "compress" && getSettings().update.offline) {
+    throw new Error("本地模式已阻止联网。");
+  }
   const job = options.job ?? newJobId("stream");
   const input = options.input === undefined ? null : JSON.stringify(options.input);
   const channel = new Channel<string>();

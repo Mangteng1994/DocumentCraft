@@ -131,6 +131,7 @@ export interface Settings {
   };
   update: {
     /** 启动时与之后每 UPDATE_CHECK_INTERVAL_MS 向 GitHub Release 检查一次新版本。 */
+    offline: boolean;
     autoCheck: boolean;
     /** 发现新版本后在后台自动下载；安装始终由用户确认。 */
     autoDownload: boolean;
@@ -160,9 +161,6 @@ export function defaultFileColorRules(): FileColorRule[] {
     { extensions: [".pptx", ".ppt"], color: fileTypeColorDefaults.powerpoint },
   ];
 }
-
-/** 标题级别数（H1～H6），也是五彩标题大纲颜色列表的长度。 */
-export const HEADING_LEVEL_COUNT = 6;
 
 /** 五彩标题大纲的默认颜色，取自设计令牌中的莫兰迪色。 */
 export function defaultHeadingLevelColors(): string[] {
@@ -204,7 +202,7 @@ export const DEFAULT_SETTINGS: Settings = {
   copilot: {
     folder: "copilot",
     autoAttachActiveNote: true,
-    autosave: true,
+    autosave: false,
     sendShortcut: "enter",
     systemPrompt: "",
     mode: "chat",
@@ -213,7 +211,7 @@ export const DEFAULT_SETTINGS: Settings = {
   figure: { style: "colored", plannerModel: "", figureModel: "", reviewModel: "", visualReview: false },
   layout: { sidebarWidth: 0, panelWidth: 0 },
   history: { recentWorkspaces: [] },
-  update: { autoCheck: true, autoDownload: true, lastCheckedAt: 0 },
+  update: { offline: true, autoCheck: false, autoDownload: false, lastCheckedAt: 0 },
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

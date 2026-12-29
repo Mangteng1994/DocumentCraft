@@ -77,6 +77,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _run_notes(action: str, source: Path, note_id: str, payload: dict) -> dict:
     """单次 CLI 和常驻进程共用相同的批注读写入口。"""
+    if action == "snapshot":
+        return editor_api.snapshot_update(payload)
     if action == "list":
         return editor_api.list_notes(source)
     if action == "add":

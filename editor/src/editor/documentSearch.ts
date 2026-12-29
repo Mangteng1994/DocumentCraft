@@ -70,26 +70,35 @@ function collectMatches(doc: PMNode, query: string): Match[] {
     if (!block.isTextblock) {
       return true;
     }
-    let chunks: string[] = [];
-    let positions: number[] = [];
+    let text = "";
+    // 节点边界可能占用文档位置。只记录偏移发生变化的地方，保留跨样式和嵌套节点的匹配。
+    const spans: { start: number; delta: number }[] = [];
     const flush = () => {
-      const text = chunks.join("");
+      let cursor = 0;
+      const locate = (index: number) => {
+        while (cursor + 1 < spans.length && spans[cursor + 1].start <= index) {
+          cursor += 1;
+        }
+        return spans[cursor].delta + index;
+      };
       expression.lastIndex = 0;
       let match = expression.exec(text);
       while (match) {
-        const end = match.index + match[0].length - 1;
-        matches.push({ from: positions[match.index], to: positions[end] + 1 });
+        const from = locate(match.index);
+        const to = locate(match.index + match[0].length - 1) + 1;
+        matches.push({ from, to });
         match = expression.exec(text);
       }
-      chunks = [];
-      positions = [];
+      text = "";
+      spans.length = 0;
     };
     block.descendants((node, offset) => {
       if (node.isText && node.text) {
-        chunks.push(node.text);
-        for (let index = 0; index < node.text.length; index += 1) {
-          positions.push(position + 1 + offset + index);
+        const delta = position + 1 + offset - text.length;
+        if (spans[spans.length - 1]?.delta !== delta) {
+          spans.push({ start: text.length, delta });
         }
+        text += node.text;
       } else if (node.isLeaf) {
         flush();
       }

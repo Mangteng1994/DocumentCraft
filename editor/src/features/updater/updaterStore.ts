@@ -9,8 +9,8 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { check, type Update } from "@tauri-apps/plugin-updater";
+import { requestNotes } from "../../backend";
 import { fileName } from "../../paths";
 import { finishNoteWrites, saveEditorSession } from "../../documentActions";
 import { getSettings, useSettings } from "../../settings/settingsStore";
@@ -79,6 +79,10 @@ export async function loadCurrentVersion(): Promise<void> {
  * 不会因为失败而连续请求。发现新版本且开启了自动下载时，接着在后台下载。
  */
 export async function checkForUpdate(): Promise<void> {
+  if (getSettings().update.offline) {
+    useUpdate.setState({ error: "本地模式已阻止联网。" });
+    return;
+  }
   const phase = useUpdate.getState().phase;
   if (phase !== "idle" && phase !== "available") {
     return;
@@ -109,6 +113,10 @@ export async function checkForUpdate(): Promise<void> {
 
 /** 下载已发现的新版本。下载过程中编辑器照常使用，完成后只提示，不自动安装。 */
 export async function downloadUpdate(): Promise<void> {
+  if (getSettings().update.offline) {
+    useUpdate.setState({ error: "本地模式已阻止联网。" });
+    return;
+  }
   const update = pending;
   if (!update || useUpdate.getState().phase !== "available") {
     return;
@@ -131,7 +139,7 @@ export async function downloadUpdate(): Promise<void> {
 
 /**
  * 安装已下载的更新。Windows 上安装程序会关闭本程序，因此先做两项保护：
- * docflow 任务未结束时拒绝（安装会替换 sidecar）；有未保存的页签时让用户选择。
+ * docflow 任务未结束时拒绝（安装会替换 sidecar）；有未保存的页签时返回编辑，备份成功后再核对任务。
  */
 export async function installUpdate(): Promise<void> {
   const update = pending;
@@ -156,15 +164,8 @@ export async function installUpdate(): Promise<void> {
   const unsaved = useAppStore.getState().tabs.filter((tab) => tab.dirty);
   if (unsaved.length > 0) {
     const names = unsaved.map((tab) => `「${fileName(tab.path)}」`).join("、");
-    const proceed = await ask(`${names}有未保存的修改，安装更新会关闭程序，仍要继续吗？`, {
-      title: "DocumentCraft",
-      kind: "warning",
-      okLabel: "不保存并安装",
-      cancelLabel: "返回保存",
-    });
-    if (!proceed) {
-      return;
-    }
+    useUpdate.setState({ error: names + " 有未保存的修改，请保存后安装。" });
+    return;
   }
 
   if (useAppStore.getState().imageRenameRunning) {
@@ -174,6 +175,17 @@ export async function installUpdate(): Promise<void> {
   useUpdate.setState({ phase: "installing", error: "" });
   try {
     saveEditorSession();
+    const paths = useAppStore.getState().tabs.map((tab) => tab.path);
+    await requestNotes("snapshot", "", { paths, settings: getSettings() });
+    if (useAppStore.getState().imageRenameRunning) {
+      throw new Error("图片正在改名，请稍后安装。");
+    }
+    // 快照请求会重新启动批注进程，安装前必须再次释放 sidecar。
+    const active = await invoke<number>("docflow_active");
+    const current = useAppStore.getState();
+    if (active || current.imageRenameRunning || current.tabs.some((tab) => tab.dirty)) {
+      throw new Error("备份期间有新任务或文档修改，请稍后安装。");
+    }
     await update.install();
   } catch (error) {
     useUpdate.setState({ phase: "ready", error: `安装更新失败：${String(error)}` });

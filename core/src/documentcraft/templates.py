@@ -122,9 +122,9 @@ def apply_template_styles(template: Document, content: Document) -> bool:
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
             changed = True
 
-    for paragraph in body.xpath(".//w:p"):
-        style = paragraph.find(f"./{qn('w:pPr')}/{qn('w:pStyle')}")
-        style_id = style.get(qn("w:val")) if style is not None else None
+    for paragraph in body.iter(qn("w:p")):
+        properties = paragraph.pPr
+        style_id = properties.style if properties is not None else None
         if style_id in {"CaptionedFigure", "TableCaption"}:
             # 题注与图表同页，避免图片或表名落在上一页底部。
             paragraph.get_or_add_pPr().get_or_add_keepNext().val = True
@@ -135,7 +135,7 @@ def apply_template_styles(template: Document, content: Document) -> bool:
                 target = cell_style
         # Pandoc 区分首段与后续段，且可能直接使用参考模板中的样式 ID。
         if normal_style and style_id in body_style_ids and paragraph.getparent() is body:
-            if not paragraph.xpath("./w:pPr/w:numPr"):
+            if properties.numPr is None:
                 target = normal_style
         if target is None and style_id not in style_ids:
             for name in STYLE_ALIASES.get(style_id, ()):

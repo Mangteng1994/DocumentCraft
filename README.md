@@ -40,7 +40,7 @@
 - 输入区「+」或 `@` 添加笔记，`[[笔记标题]]` 引用笔记，开头输入 `/` 选择命令。Enter 发送（可改为 Shift+Enter）。
 - 「对话」模式只依据附带的上下文回答；「工作区检索」模式先在本地检索相关摘录，回答下方列出可跳回原文的来源。
 - 回答逐字显示，可停止。消息悬停后可复制、编辑（用户消息）、插入或替换到光标处、重新生成（回答）和删除。
-- 对话自动保存为 `<工作区>/copilot/copilot-conversations/` 下的 Markdown，可在「对话记录」中搜索、重新打开或删除。
+- 开启自动保存后，对话保存为 `<工作区>/copilot/copilot-conversations/` 下的 Markdown，可在「对话记录」中搜索、重新打开或删除。
 - 命令保存在 `<工作区>/copilot/copilot-custom-prompts/`，每个命令一个 Markdown 文件，frontmatter 与 Obsidian Copilot 相同，可共用。提示词中 `{}` 代表选区（无选区时为当前笔记），`{activeNote}` 代表当前笔记，`{[[笔记标题]]}` 代表指定笔记。「设置 → Copilot」可添加、编辑、删除命令或生成默认命令。
 - 右键 → Copilot 提供 Quick Ask、添加选区到对话，以及勾选了「显示在右键菜单」的命令。结果面板可复制、插入到光标处、替换原选区，或继续追问。
 
@@ -89,9 +89,33 @@ sidecar 输出到 `out/sidecar/`。`npm run bundle` 调用 `scripts/bundle-edito
 
 ### 自动更新与发布
 
-编辑器启动时和之后每 6 小时（可在「设置 → 关于与更新」关闭）检查本仓库 GitHub 上最新的正式 Release，发现新版本后自动下载，下载完成在状态栏提示，由用户点击「重启并安装」。安装包由官方 updater 插件用 minisign 公钥校验签名，校验不过不安装。检查地址为 `https://github.com/Mangteng1994/DocumentCraft/releases/latest/download/latest.json`，仓库需公开，预发布版本不会被拉取。
+本地模式默认开启。关闭后可选择在启动时和之后每 6 小时自动检查 GitHub 正式 Release，也可选择自动下载，下载完成在状态栏提示，由用户点击「重启并安装」。安装包由官方 updater 插件用 minisign 公钥校验签名，校验不过不安装。检查地址为 `https://github.com/Mangteng1994/DocumentCraft/releases/latest/download/latest.json`，仓库需公开，预发布版本不会被拉取。
 
-首次使用需要一对更新签名密钥，私钥只放在打包机上，丢失后已安装的版本无法再自动更新：
+#### GitHub Actions 持续交付
+
+[Windows 持续交付](.github/workflows/release.yml) 复用[工程检查](.github/workflows/checks.yml)。普通推送与 PR 只做 CI。手动试用和正式交付都先检查同一提交，随后构建 Windows x64 NSIS 安装包。
+
+**手动试用**　从 Actions 选择「Windows 持续交付」→ Run workflow → `main`。这一路径不需要私钥，不创建 GitHub Release。下载保留 14 天的 `windows-candidate-*`，解压后可用 `Get-FileHash .\DocumentCraft_*_x64-setup.exe` 对照 `SHA256SUMS`。流水线使用 7-Zip 解包，核对编辑器、转换组件和模板，再用包中的组件将合成公式转为 Word 并检查 OMML 与编号。安装、启动和实际 WPS 版面仍须另行验收。
+
+**首次启用正式交付**　在 [Settings → Environments](https://github.com/Mangteng1994/DocumentCraft/settings/environments) 配置 `release`。限制部署来源为标签 `v*`，配置审批人和版本标签保护，限制标签创建、修改和删除。仅签名任务使用这个环境。只有最后的发布任务请求 `contents: write`，使用本次运行的 GitHub 令牌，无需另配个人令牌。
+
+| 环境机密 | 内容 |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | 与当前更新公钥配对的**原有私钥文件内容**。不要填本机文件路径，也不要提交到 Git |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 现有私钥的密码。未加密的私钥可不设 |
+
+**发布新版本**
+
+1. 同步修改 `editor/package.json`、`editor/src-tauri/Cargo.toml` 和 `editor/src-tauri/tauri.conf.json` 的版本，更新并提交 `editor/package-lock.json` 和 `editor/src-tauri/Cargo.lock`。可在 `editor/docs/releases/vX.Y.Z.md` 写本版说明，缺省为产品名和版本号。
+2. 合入 `main` 后，在拟交付的提交上创建并推送一个新的 `vX.Y.Z` 标签。**推送该标签将启动正式发布**。只支持三段数字，版本必须高于线上最新正式版，不复用旧标签。手动试用和标签构建是两次独立构建，需要确认交付文件时，在签名审批前核对本次标签运行的候选包和摘要。
+3. 标签运行会在独立执行器上给该次候选包签名，不重新编译。使用项目内公钥验签并检查篡改拒绝，生成 `latest.json`。签名只用于 Tauri 自动更新，不包含 Windows Authenticode。签名产物 `windows-signed-*` 保留 30 天。
+4. 流水线创建草稿，上传安装包、签名、更新清单、构建与验签记录、FFmpeg 说明和 `SHA256SUMS`。回读全部资产并复核标签后，才将草稿公开为 Latest。最后从客户端使用的公开地址匿名下载清单与安装包，逐字节比较清单并核对安装包 SHA-256。
+
+**失败处理**　CI、打包或签名失败时不会进入发布。草稿校验失败时检查 GitHub 上的同名草稿和本次运行的摘要，确认是未公开的失败草稿后再人工处理，流水线不会自动删除或覆盖。若匿名复核失败，版本可能已经公开，应先检查线上更新入口和 CDN，不能直接重发。已安装错误版本的用户需要一个更高版本的修订包。不要同时使用本地脚本与 Actions 发布同一版本。
+
+#### 本地打包与人工发布
+
+以下生成密钥命令仅用于全新项目初始化。已发布的 DocumentCraft 需要继续使用原密钥，重新生成会导致已安装的版本无法验证更新。
 
 ```powershell
 cd editor
@@ -115,7 +139,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish-release.ps
 
 | 命令 | 用途 |
 | --- | --- |
-| `docflow chat` | Copilot 多轮对话，逐段输出 `{"type": "delta"}`，结束时输出 `{"type": "done"}` |
+| `docflow chat` | Copilot 多轮对话，输入需包含经用户确认的 connection（provider 及 API 模式下的 endpoint），逐段输出 `{"type": "delta"}`，结束时输出 `{"type": "done"}` |
 | `docflow notes list\|add\|update\|delete --source 文档.md [--id 编号]` | 读写批注 |
 | `docflow notes-serve` | 编辑器复用的批注进程。每行输入一条含 `action`、`source`、可选 `id` 和 `payload` 的 JSON 请求。每次返回一行结果，单条请求失败后可继续处理下一条，输入关闭时退出 |
 | `docflow md-to-word ... --with-notes [--skip-unresolved] --json` | 导出 Word 并写入批注 |

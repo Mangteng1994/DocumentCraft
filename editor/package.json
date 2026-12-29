@@ -1,7 +1,7 @@
 {
   "name": "documentcraft-editor",
   "private": true,
-  "version": "0.4.9",
+  "version": "0.4.10",
   "description": "DocumentCraft 阅读编辑器（基于 VMark 编辑核心精简）",
   "type": "module",
   "scripts": {
@@ -47,6 +47,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "playwright-core": "1.62.1",
     "postcss": "8.5.32",
     "typescript": "~6.0.3",
     "vite": "^8.3.5"

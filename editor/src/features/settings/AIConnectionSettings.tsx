@@ -8,10 +8,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { cancelDocflow, docflow, errorText, newJobId } from "../../backend";
 import { useAppStore } from "../../store";
+import { useSettings } from "../../settings/settingsStore";
+import { Toggle } from "./SettingsModal";
 import { Field, StatusLine } from "../../components/Dialog";
 import { EFFORT_LABELS, loadAiStatus, type AiStatus, type ChatGPTModel, type Provider } from "./aiStatus";
 
 export function AIConnectionSettings() {
+  const offline = useSettings((state) => state.settings.update.offline);
+  const update = useSettings((state) => state.update);
   const apiKey = useAppStore((state) => state.apiKey);
   const setApiKey = useAppStore((state) => state.setApiKey);
 
@@ -143,6 +147,7 @@ export function AIConnectionSettings() {
   const waiting = loginJob !== null;
   return (
     <div className="dc-form">
+      <Toggle label="本地模式（阻止新 AI 请求和更新联网）" checked={offline} onChange={(value) => update("update", { offline: value })} />
       <div className="dc-segmented" role="radiogroup" aria-label="连接方式">
         <button type="button" role="radio" aria-checked={provider === "api"} className={`dc-segment${provider === "api" ? " is-selected" : ""}`} onClick={() => setProvider("api")}>
           兼容 API

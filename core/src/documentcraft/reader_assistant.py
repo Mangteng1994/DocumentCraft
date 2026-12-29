@@ -33,29 +33,26 @@ def _terms(text: str) -> set[str]:
 
 
 def _passages(text: str) -> Iterable[tuple[int, str]]:
-    lines = text.splitlines()
+    """限制摘录的实际字符数，计入行间换行，超长行按偏移切片。"""
+    batch = ""
     start = 0
-    batch = []
-    size = 0
-    for index, line in enumerate(lines, 1):
-        line = line.strip()
-        if not line or size + len(line) > MAX_PASSAGE_LENGTH:
-            if batch:
-                yield start, "\n".join(batch)
-            batch = []
-            size = 0
+    for index, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if batch and (not line or len(batch) + 1 + len(line) > MAX_PASSAGE_LENGTH):
+            yield start, batch
+            batch = ""
         if not line:
             continue
-        if not batch:
-            start = index
-        while len(line) > MAX_PASSAGE_LENGTH:
-            yield index, line[:MAX_PASSAGE_LENGTH]
-            line = line[MAX_PASSAGE_LENGTH:]
-        if line:
-            batch.append(line)
-            size += len(line)
+        if batch:
+            batch += "\n" + line
+            continue
+        start = index
+        last = (len(line) - 1) // MAX_PASSAGE_LENGTH * MAX_PASSAGE_LENGTH
+        for offset in range(0, last, MAX_PASSAGE_LENGTH):
+            yield index, line[offset:offset + MAX_PASSAGE_LENGTH]
+        batch = line[last:]
     if batch:
-        yield start, "\n".join(batch)
+        yield start, batch
 
 
 def search_workspace(root: Path, paths: Iterable[str], question: str) -> list[dict]:

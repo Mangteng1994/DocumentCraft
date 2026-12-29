@@ -1,7 +1,12 @@
 # Build the editor installer with the MSVC Rust toolchain.
 # The MSVC build links the WebView2 loader and the C runtime statically, so the installer
 # needs no extra DLLs, and the exe is flagged by antivirus far less often than the gnullvm build.
-param([switch]$LocalBuild)
+param([switch]$LocalBuild, [switch]$Candidate)
+
+# CD signs the exact candidate on a separate runner, never during npm or cargo build.
+if ($Candidate) {
+    $LocalBuild = $true
+}
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -49,5 +54,27 @@ try {
     $code = $LASTEXITCODE
 } finally {
     Pop-Location
+}
+if ($code -eq 0 -and ($Candidate -or -not $LocalBuild)) {
+    $version = (Get-Content (Join-Path $editor "src-tauri/tauri.conf.json") -Raw | ConvertFrom-Json).version
+    $installer = Join-Path $release "bundle/nsis/DocumentCraft_${version}_x64-setup.exe"
+    $receipt = [ordered]@{
+        version = $version
+        commit = (git -C $root rev-parse HEAD)
+        dirty = [bool](git -C $root status --porcelain)
+        installerSHA256 = (Get-FileHash $installer).Hash
+        sidecarSHA256 = (Get-FileHash (Join-Path $root "out/sidecar/DocumentCraft-cli.exe")).Hash
+        templateSHA256 = (Get-FileHash (Join-Path $editor "resources/builtin-template.docx")).Hash
+        rustLockSHA256 = (Get-FileHash (Join-Path $editor "src-tauri/Cargo.lock")).Hash
+        nodeLockSHA256 = (Get-FileHash (Join-Path $editor "package-lock.json")).Hash
+    }
+    if ($Candidate) {
+        $receiptName = "candidate-$version.json"
+    } else {
+        $receiptName = "receipt-$version.json"
+        $receipt.signatureSHA256 = (Get-FileHash "$installer.sig").Hash
+    }
+    $folder = New-Item -ItemType Directory -Force -Path (Join-Path $root "out/release")
+    $receipt | ConvertTo-Json | Set-Content (Join-Path $folder.FullName $receiptName) -Encoding ASCII
 }
 exit $code

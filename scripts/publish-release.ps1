@@ -30,6 +30,19 @@ foreach ($path in $installer, $signatureFile) {
     }
 }
 
+# Verify using the pinned updater key, including a negative tampering check.
+$env:DC_INSTALLER = $installer
+$manifest = Join-Path $root "editor/src-tauri/Cargo.toml"
+cargo test --locked --manifest-path $manifest --test release -- --ignored
+if ($LASTEXITCODE -ne 0) { throw "Updater signature verification failed." }
+$verifiedHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+
+$receipt = Get-Content (Join-Path $root "out/release/receipt-$version.json") -Raw | ConvertFrom-Json
+if ($receipt.version -ne $version -or $receipt.installerSHA256 -ne $verifiedHash -or
+    $receipt.signatureSHA256 -ne (Get-FileHash $signatureFile).Hash) {
+    throw "Installer and signature do not match the build receipt."
+}
+
 # The release must be reachable anonymously at this exact URL, which is also what latest.json points to.
 $downloadUrl = "https://github.com/$Repo/releases/download/$tag/$installerName"
 $manifest = [ordered]@{
@@ -45,6 +58,14 @@ $manifest = [ordered]@{
 }
 $outDir = Join-Path $root "out\release"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+$evidence = [ordered]@{
+    version = $version
+    checkedAtCommit = (git -C $root rev-parse HEAD)
+    installerSHA256 = $verifiedHash
+    signatureSHA256 = (Get-FileHash $signatureFile).Hash
+    updaterKey = $config.plugins.updater.pubkey
+}
+$evidence | ConvertTo-Json | Set-Content (Join-Path $outDir "verified-$version.json") -Encoding ASCII
 $manifestPath = Join-Path $outDir "latest.json"
 # No BOM: the updater plugin parses this file as plain UTF-8 JSON.
 [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
@@ -63,5 +84,8 @@ if (-not $Yes) {
 }
 
 # Pre-releases are skipped by /releases/latest/, so never pass --prerelease for a version meant for users.
+if ((Get-FileHash $installer).Hash -ne $verifiedHash -or (Get-FileHash $signatureFile).Hash -ne $evidence.signatureSHA256) {
+    throw "Release inputs changed since verification."
+}
 gh release create $tag $installer $manifestPath --repo $Repo --title "DocumentCraft $version" --notes $Notes
 exit $LASTEXITCODE

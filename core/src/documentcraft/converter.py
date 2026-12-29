@@ -19,9 +19,9 @@ from docx.document import Document as DocxDocument
 from docx.opc.exceptions import PackageNotFoundError
 from lxml.etree import XMLSyntaxError
 
-from .captions import normalize_captions
-from .equations import format_equations, prepare_equations
-from .review_notes import ReviewNote, mark_paragraphs, write_notes
+from .captions import normalize_caption_tree
+from .equations import format_equations, insert_equation_markers, plan_equations
+from .review_notes import ReviewNote, mark_tree, write_notes
 from .svg_images import SvgDrawing, embed_svg_images, prepare_preview
 from .templates import (
     ConversionError,
@@ -108,11 +108,12 @@ def _local_image_path(target: str, directory: Path) -> Path | None:
     return directory / path
 
 
-def check_images(ast: bytes, directory: Path) -> dict[str, Path]:
+def check_images(ast: bytes | dict, directory: Path) -> dict[str, Path]:
     """预检图片路径，并返回需要转换的 SVG 引用及其本地路径。"""
+    document = ast if isinstance(ast, dict) else json.loads(ast)
     problems = set()
     svg_sources: dict[str, Path] = {}
-    for image in _image_nodes(json.loads(ast)):
+    for image in _image_nodes(document):
         target = image["c"][2][0]
         try:
             path = _local_image_path(target, directory)
@@ -140,13 +141,12 @@ def _pandoc_file_target(path: Path) -> str:
 
 
 def _prepare_svg_images(
-    ast: bytes, svg_sources: dict[str, Path], staging: Path,
-) -> tuple[bytes, dict[str, SvgDrawing]]:
+    document: dict, svg_sources: dict[str, Path], staging: Path,
+) -> dict[str, SvgDrawing]:
     """先让 Pandoc 用 PNG 排版，用临时标题定位每次引用以回填 SVG 原图。"""
     drawings: dict[str, SvgDrawing] = {}
     if not svg_sources:
-        return ast, drawings
-    document = json.loads(ast)
+        return drawings
     previews: dict[Path, Path] = {}
     for image in _image_nodes(document):
         target = image["c"][2]
@@ -162,7 +162,7 @@ def _prepare_svg_images(
         drawings[marker] = SvgDrawing(preview.with_suffix(".svg"), reference, target[1])
         target[0] = _pandoc_file_target(preview)
         target[1] = marker
-    return json.dumps(document, ensure_ascii=False).encode("utf-8"), drawings
+    return drawings
 
 
 def _publish_docx(staged: Path, output: Path, overwrite: bool) -> None:
@@ -195,9 +195,10 @@ def open_docx(path: Path) -> DocxDocument:
         raise ConversionError(f"无法读取 DOCX 文件 {path}\n{error}") from error
 
 
-def document_options(ast: bytes, generate_toc: bool) -> list[str]:
+def document_options(ast: bytes | dict, generate_toc: bool) -> list[str]:
     """配置 Pandoc 的语言和参考模板要求的目录。"""
-    metadata = json.loads(ast)["meta"]
+    document = ast if isinstance(ast, dict) else json.loads(ast)
+    metadata = document["meta"]
     language = metadata.get("lang", {})
     if language.get("t") == "MetaInlines":
         inlines = language.get("c")
@@ -275,26 +276,34 @@ def convert(
         *source_args,
         data=snapshot,
     )
-    svg_sources = check_images(ast, source.parent)
+    # 每次转换独占一棵语法树。检查与批注使用原块序，最后才允许插入或重排段落。
+    document = json.loads(ast)
+    plan = {}
+    if b"\\tag" in ast:
+        plan = plan_equations(document, anchor is None and len(master.sections) > 1)
+    del ast
+    svg_sources = check_images(document, source.parent)
     if check_only:
         return report
 
     generate_toc = anchor is None and has_toc_placeholder(master)
-    options = document_options(ast, generate_toc)
+    options = document_options(document, generate_toc)
 
     marked = {}
     prefix = None
     if notes:
         prefix = "DCNote" + uuid4().hex[:16]
-        ast, marked = mark_paragraphs(ast, notes, prefix)
-    ast, equation_numbers = prepare_equations(ast)
-    ast = normalize_captions(ast, annotation_prefix=prefix)
+        marked = mark_tree(document, notes, prefix)
+    equation_numbers = insert_equation_markers(document, plan) if plan else {}
+    normalize_caption_tree(document, annotation_prefix=prefix)
 
     # 在系统临时目录完成转换，网络共享的子目录可能没有继承写入权限。
     with TemporaryDirectory(prefix="documentcraft-") as directory:
         staging = Path(directory)
         staged = staging / "result.docx"
-        export_ast, drawings = _prepare_svg_images(ast, svg_sources, staging)
+        drawings = _prepare_svg_images(document, svg_sources, staging)
+        export_ast = json.dumps(document, ensure_ascii=False).encode("utf-8")
+        del document
         run_pandoc(
             executable, source.parent,
             "--from", "json", "--to", "docx",
@@ -305,7 +314,12 @@ def convert(
         generated = open_docx(staged)
         styles_changed = apply_template_styles(master, generated)
         if equation_numbers:
-            format_equations(generated, equation_numbers)
+            section = generated.sections[-1]
+            if anchor is not None:
+                # 节属性位于节末。完整模板的正文可能在封面之后、附录之前。
+                preceding = anchor.xpath("preceding-sibling::w:p/w:pPr/w:sectPr")
+                section = master.sections[len(preceding)]
+            format_equations(generated, equation_numbers, section)
         footnotes_repaired = repair_generated_footnotes(generated)
         if drawings:
             embed_svg_images(generated, drawings)

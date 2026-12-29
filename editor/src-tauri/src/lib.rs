@@ -92,6 +92,14 @@ fn builtin_template() -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        .setup(|app| {
+            use tauri::Manager;
+            let folder = app.path().app_local_data_dir()?;
+            image_rename::Journal::open(&folder)
+                .and_then(|journal| journal.recover())
+                .map_err(std::io::Error::other)?;
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -102,6 +110,8 @@ pub fn run() {
             workspace::list_tree,
             workspace::list_dir,
             workspace::read_text,
+            workspace::read_original,
+            workspace::save_copy,
             workspace::write_text,
             workspace::create_dir,
             workspace::create_markdown,

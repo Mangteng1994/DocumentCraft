@@ -3,10 +3,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::extract::is_markdown_file as is_markdown;
 use crate::{fileops, workspace};
 
 const MAX_SCAN_ENTRIES: usize = 1_000_000;
@@ -19,19 +20,11 @@ pub struct ImageRenameDocument {
     content: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct ImageReferenceChange {
     path: String,
     original: String,
     content: String,
-}
-
-fn is_markdown(path: &Path) -> bool {
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
 }
 
 /// 保留原始 UTF-8 文本，读取前后均核对体积预算，并按真实路径去重。
@@ -144,21 +137,16 @@ struct LockedDocument {
     change: ImageReferenceChange,
 }
 
-/// 在已持有的独占文件句柄上回写内容，保留文件本身的权限与身份。
-fn write_locked(file: &mut File, content: &str) -> std::io::Result<()> {
-    file.seek(SeekFrom::Start(0))?;
-    file.write_all(content.as_bytes())?;
-    file.set_len(content.len() as u64)?;
-    file.sync_all()
-}
-
 /// 核对源图片与全部待改文档，完成文件改名和引用写入；失败时恢复并报告恢复异常。
 fn commit_rename(
+    folder: &Path,
     document: String,
     source: String,
     new_stem: String,
     changes: Vec<ImageReferenceChange>,
 ) -> Result<String, String> {
+    let journal = Journal::open(folder)?;
+    journal.recover()?;
     let source_path = PathBuf::from(&source);
     let metadata =
         fs::symlink_metadata(&source_path).map_err(|error| format!("无法读取图片：{error}"))?;
@@ -205,7 +193,7 @@ fn commit_rename(
         }
         let mut options = OpenOptions::new();
         options.read(true).write(true);
-        // Windows 中从校验到回写均保持独占句柄，阻止其他程序在检查后覆盖文件。
+        // 先锁定所有文档排除已存在的冲突，替换时再次核对原文。
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
@@ -224,32 +212,41 @@ fn commit_rename(
     }
 
     // 复用文件树的名称校验和重名保护；先取得全部文档句柄，再进行文件改名。
-    let target = fileops::rename_entry_blocking(&source, &name)?;
-    for index in 0..locked.len() {
-        let item = &mut locked[index];
-        if let Err(error) = write_locked(&mut item.file, &item.change.content) {
-            let failed_path = item.change.path.clone();
-            let mut failures = Vec::new();
-            for previous in &mut locked[..=index] {
-                if let Err(restore_error) =
-                    write_locked(&mut previous.file, &previous.change.original)
-                {
-                    failures.push(format!("{}：{restore_error}", previous.change.path));
-                }
-            }
-            if let Err(restore_error) = fileops::rename_entry_blocking(&target, original_name) {
-                failures.push(format!("图片 {target}：{restore_error}"));
-            }
-            if failures.is_empty() {
-                return Err(format!(
-                    "无法更新 {failed_path}：{error}；已恢复原文件名与引用。"
-                ));
-            }
-            return Err(format!(
-                "无法更新 {failed_path}：{error}；以下文件恢复失败，请检查：{}",
-                failures.join("；")
-            ));
+    let target_path = source_path.with_file_name(&name);
+    if target_path.try_exists().map_err(|e| e.to_string())? {
+        return Err("目标已存在或仅大小写不同，请换用其他名称。".into());
+    }
+    let entries: Vec<_> = locked.iter().map(|item| &item.change).collect();
+    journal.prepare(&source_path, &target_path, entries)?;
+    #[cfg(test)]
+    if std::env::var("DC_STOP").as_deref() == Ok("-2") {
+        std::process::exit(77);
+    }
+    let target = match fileops::rename_entry_blocking(&source, &name) {
+        Ok(path) => path,
+        Err(error) => {
+            journal.finish()?;
+            return Err(error);
         }
+    };
+    // 每篇采用同目录替换，强停时单个文件只会是完整旧版或新版。
+    let result = (|| -> Result<(), String> {
+        for (_index, item) in locked.into_iter().enumerate() {
+            #[cfg(test)]
+            if std::env::var("DC_STOP").ok() == Some(_index.to_string()) {
+                std::process::exit(77);
+            }
+            drop(item.file);
+            let change = item.change;
+            workspace::write_text(change.path, change.content, Some(change.original))?;
+        }
+        journal.finish()
+    })();
+    if let Err(error) = result {
+        journal
+            .recover()
+            .map_err(|failure| format!("{error}；恢复未完成：{failure}"))?;
+        return Err(format!("{error}；已恢复原文件名与引用。"));
     }
     Ok(target)
 }
@@ -257,12 +254,23 @@ fn commit_rename(
 /// 改名并同步已核对过的 Markdown 引用，保持扩展名、拒绝覆盖，写入失败时恢复。
 #[tauri::command]
 pub async fn rename_image_with_references(
+    app: tauri::AppHandle,
     document: String,
     source: String,
     new_stem: String,
     changes: Vec<ImageReferenceChange>,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || commit_rename(document, source, new_stem, changes))
-        .await
-        .map_err(|error| error.to_string())?
+    use tauri::Manager;
+    let folder = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        commit_rename(&folder, document, source, new_stem, changes)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
+
+mod journal;
+pub(crate) use journal::Journal;
+
+#[cfg(test)]
+mod durability;

@@ -1,0 +1,4 @@
+interface:
+  display_name: "实证修复与交付验收"
+  short_description: "先复现再修复，独立核对真实产物，按证据说明验收结果和剩余风险"
+  default_prompt: "请用 $evidence-first-delivery 复现问题、修复并独立验证，提供前后对照与证据。"

@@ -39,11 +39,13 @@ export function joinPath(base: string, ...parts: string[]): string {
 
 /** 工作区内文件的相对路径（正斜杠），不在工作区内时返回原路径。 */
 export function relativePath(root: string, path: string): string {
-  const normalizedRoot = root.replace(/[\\/]+$/, "").toLowerCase();
-  if (!path.toLowerCase().startsWith(normalizedRoot)) {
+  const base = root.replaceAll(SEPARATOR, "/").replace(/\/+$/, "");
+  const normalized = path.replaceAll(SEPARATOR, "/");
+  const prefix = normalized.slice(0, base.length);
+  if (prefix.toLowerCase() !== base.toLowerCase() || (normalized.length > base.length && normalized[base.length] !== "/")) {
     return path;
   }
-  return path.slice(normalizedRoot.length).replace(/^[\\/]+/, "").replaceAll(SEPARATOR, "/");
+  return normalized.slice(base.length).replace(/^\/+/, "");
 }
 
 /**

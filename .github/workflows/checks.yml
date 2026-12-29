@@ -1,5 +1,11 @@
 name: 工程检查
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+    tags: ['**', '!v*']
+  pull_request:
+  # v* 标签由持续交付工作流针对同一提交调用，避免重复运行。
+  workflow_call:
 permissions:
   contents: read
 
@@ -37,6 +43,10 @@ jobs:
       - run: npm --prefix editor ci
       - run: npm --prefix editor run lint
       - run: npm --prefix editor run typecheck
+      - run: node editor/tools/check-disclosure.mjs
+      - run: node editor/tools/check-properties.mjs
+      - run: node editor/tools/check-search.mjs
+      - run: node editor/tools/check-tree.mjs
       - run: python -m pip install -e "./core[test]"
       - run: choco install pandoc --version=3.10 -y --allow-downgrade
       - run: choco install ffmpeg -y
@@ -46,3 +56,4 @@ jobs:
           Get-Command ffmpeg.exe -ErrorAction Stop
       - run: pandoc --version
       - run: python -m unittest discover -s core/tests -v
+      - run: cargo test --locked --manifest-path editor/src-tauri/Cargo.toml --lib -- image_rename::durability scan_properties search_checks

@@ -1,6 +1,6 @@
 [package]
 name = "documentcraft-editor"
-version = "0.4.9"
+version = "0.4.10"
 description = "DocumentCraft 阅读编辑器"
 edition = "2021"
 rust-version = "1.89"
@@ -13,7 +13,13 @@ crate-type = ["rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[dev-dependencies]
+minisign-verify = "0.3"
+base64 = "0.21"
+
 [dependencies]
+tempfile = "3"
+
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"

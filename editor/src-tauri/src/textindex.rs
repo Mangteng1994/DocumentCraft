@@ -22,6 +22,8 @@ const MAX_WORKERS: usize = 4;
 /// 一个已索引的文档。`lower` 是 `text` 逐字符折叠大小写后的副本，两者字节长度一致，
 /// 便于在 `lower` 中查找后直接按同一偏移从 `text` 截取原文。
 pub struct DocEntry {
+    pub(crate) mtime: u64,
+    pub(crate) size: u64,
     pub kind: DocKind,
     pub text: String,
     pub lower: String,
@@ -30,9 +32,9 @@ pub struct DocEntry {
 }
 
 impl DocEntry {
-    fn new(kind: DocKind, text: String, error: Option<String>) -> DocEntry {
+    fn new(rec: &FileRec, kind: DocKind, text: String, error: Option<String>) -> DocEntry {
         let lower = fold_text(&text);
-        DocEntry { kind, text, lower, error }
+        DocEntry { kind, text, lower, error, mtime: rec.mtime, size: rec.size }
     }
 }
 
@@ -129,15 +131,11 @@ pub struct IndexProgress {
     pub running: bool,
 }
 
-struct StoredEntry {
-    mtime: u64,
-    size: u64,
-    entry: Arc<DocEntry>,
-}
+pub(crate) type DocIndex = HashMap<String, Arc<DocEntry>>;
 
 #[derive(Default)]
 struct RootState {
-    entries: HashMap<String, StoredEntry>,
+    entries: Arc<DocIndex>,
     running: bool,
     scan: Option<Arc<ScanResult>>,
     /// 工作区较大，没有自动建立文档索引，等用户手动触发。
@@ -152,15 +150,11 @@ pub struct SearchIndex {
 
 impl SearchIndex {
     /// 取当前索引快照和是否正在建立。快照只复制指针，搜索期间不阻塞索引。
-    pub fn snapshot(&self, root: &str) -> (HashMap<String, Arc<DocEntry>>, bool) {
+    pub fn snapshot(&self, root: &str) -> (Arc<DocIndex>, bool) {
         let roots = self.roots.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match roots.get(&root_key(root)) {
-            Some(state) => {
-                let entries = state.entries.iter().map(|(path, stored)| (path.clone(), Arc::clone(&stored.entry))).collect();
-                (entries, state.running)
-            }
-            None => (HashMap::new(), false),
-        }
+        roots.get(&root_key(root))
+            .map(|state| (Arc::clone(&state.entries), state.running))
+            .unwrap_or_default()
     }
 
     /// 标记开始建立索引。已有任务在运行时返回 false。
@@ -179,24 +173,15 @@ impl SearchIndex {
         true
     }
 
-    fn previous(&self, root: &str) -> HashMap<String, (u64, u64, Arc<DocEntry>)> {
-        let roots = self.roots.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match roots.get(&root_key(root)) {
-            Some(state) => state
-                .entries
-                .iter()
-                .map(|(path, stored)| (path.clone(), (stored.mtime, stored.size, Arc::clone(&stored.entry))))
-                .collect(),
-            None => HashMap::new(),
-        }
-    }
-
-    fn finish(&self, root: &str, entries: HashMap<String, StoredEntry>) {
+    fn finish(&self, root: &str, entries: DocIndex) {
         let mut roots = self.roots.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let state = roots.entry(root_key(root)).or_default();
-        state.entries = entries;
+        // 整体发布不可变版本。正在搜索的读者可继续使用旧索引。
+        let previous = std::mem::replace(&mut state.entries, Arc::new(entries));
         state.running = false;
         state.deferred = false;
+        drop(roots);
+        drop(previous);
     }
 
     /// 异常退出时释放运行标记，避免之后再也无法建立索引。
@@ -256,11 +241,11 @@ impl SearchIndex {
 
         let cache_dir = cache_root.join(format!("{:016x}", stable_hash(&root_key(root))));
         let _ = fs::create_dir_all(&cache_dir);
-        let previous = self.previous(root);
+        let previous = self.snapshot(root).0;
         let next = AtomicUsize::new(0);
         let done = AtomicUsize::new(0);
         let failed = AtomicUsize::new(0);
-        let fresh: Mutex<HashMap<String, StoredEntry>> = Mutex::new(HashMap::new());
+        let fresh = Mutex::new(DocIndex::with_capacity(total));
         let workers = std::thread::available_parallelism().map(|count| count.get()).unwrap_or(2).clamp(1, MAX_WORKERS);
 
         std::thread::scope(|scope| {
@@ -279,7 +264,7 @@ impl SearchIndex {
                     fresh
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .insert(key, StoredEntry { mtime: rec.mtime, size: rec.size, entry });
+                        .insert(key, entry);
                     let finished = done.fetch_add(1, Ordering::SeqCst) + 1;
                     if finished % 4 == 0 || finished == total {
                         report(progress(finished, failed.load(Ordering::SeqCst), finished < total));
@@ -300,11 +285,11 @@ fn load_entry(
     key: &str,
     rec: &FileRec,
     kind: DocKind,
-    previous: &HashMap<String, (u64, u64, Arc<DocEntry>)>,
+    previous: &DocIndex,
     cache_dir: &Path,
 ) -> Arc<DocEntry> {
-    if let Some((mtime, size, entry)) = previous.get(key) {
-        if *mtime == rec.mtime && *size == rec.size {
+    if let Some(entry) = previous.get(key) {
+        if entry.mtime == rec.mtime && entry.size == rec.size {
             return Arc::clone(entry);
         }
     }
@@ -313,7 +298,7 @@ fn load_entry(
         // 旧版本缓存的「不是 UTF-8」错误已经过时（现在能识别 GBK 等编码），不复用，重新解析。
         let outdated_error = cached.error.as_deref() == Some(LEGACY_NON_UTF8_ERROR);
         if cached.path.eq_ignore_ascii_case(key) && cached.mtime == rec.mtime && cached.size == rec.size && !outdated_error {
-            return Arc::new(DocEntry::new(kind, cached.text, cached.error));
+            return Arc::new(DocEntry::new(rec, kind, cached.text, cached.error));
         }
     }
     let (text, error) = match extract_text(&rec.path) {
@@ -321,7 +306,7 @@ fn load_entry(
         Err(message) => (String::new(), Some(message)),
     };
     write_cache(&cache_path, &CacheFile { path: key.to_string(), mtime: rec.mtime, size: rec.size, text: text.clone(), error: error.clone() });
-    Arc::new(DocEntry::new(kind, text, error))
+    Arc::new(DocEntry::new(rec, kind, text, error))
 }
 
 fn read_cache(path: &Path) -> Option<CacheFile> {
@@ -344,7 +329,7 @@ fn write_cache(path: &Path, cache: &CacheFile) {
 }
 
 /// 删除已不在工作区里的文档对应的缓存文件。
-fn remove_stale_cache(cache_dir: &Path, entries: &HashMap<String, StoredEntry>) {
+fn remove_stale_cache(cache_dir: &Path, entries: &DocIndex) {
     let expected: HashSet<String> = entries.keys().map(|key| cache_name(key)).collect();
     let Ok(listing) = fs::read_dir(cache_dir) else {
         return;
@@ -487,4 +472,16 @@ mod tests {
         assert!(index.begin("D:\\丙"));
         assert!(index.scan_snapshot("D:\\丙").is_some());
     }
+}
+
+#[cfg(test)]
+pub(crate) fn synthetic_index(files: &[FileRec]) -> SearchIndex {
+    let index = SearchIndex::default();
+    let docs = files.iter().map(|rec| {
+        let key = rec.path.to_string_lossy().into_owned();
+        let entry = Arc::new(DocEntry::new(rec, DocKind::Text, format!("公路勘测 {key}"), None));
+        (key, entry)
+    }).collect();
+    index.finish("synthetic", docs);
+    index
 }

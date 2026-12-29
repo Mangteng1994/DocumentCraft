@@ -3,6 +3,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { getSettings } from "../../settings/settingsStore";
 import { iconSize } from "../../styles/tokens";
 import { renderMarkdown } from "../copilot/markdownRender";
 
@@ -21,6 +22,9 @@ type LoadState = { phase: "loading" | "error" } | { phase: "ready"; releases: Re
 
 /** 只读取公开正式版本的标签、发布时间和发布说明。 */
 async function loadReleases(signal: AbortSignal): Promise<ReleaseNotes[]> {
+  if (getSettings().update.offline) {
+    throw new Error("本地模式已阻止联网。");
+  }
   const response = await fetch(RELEASES_API, {
     headers: { Accept: "application/vnd.github+json" },
     credentials: "omit",

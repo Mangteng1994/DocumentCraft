@@ -174,6 +174,20 @@ $$
                 self.assertIn(r"\tag{example}", "".join(body.xpath(".//w:t/text()")))
                 self.assertNotIn("DCEquation", body.xml)
 
+    def test_numbered_preflight(self):
+        """预检和实际交付对相同输入采用同一规则，拒绝时保留旧输出。"""
+        source, template, output = make_fixture(self.directory, "")
+        formula = r"$$x\tag{1}$$"
+        output.write_bytes(b"old")
+        for text in (formula + "\n\n" + formula, "> " + formula,
+                     r"$$x\tag{\text{A}}$$", "$$" + "x+" * 140 + formula[2:]):
+            source.write_text(text, encoding="utf-8")
+            for options in (("--check",), ()):
+                with self.subTest(text=text, options=options):
+                    report = self.cli(source, template, output, "--overwrite", *options, status=1)
+                    self.assertIn("内容块", report["message"])
+                    self.assertEqual(output.read_bytes(), b"old")
+
     def test_invalid_numbered_math(self):
         """编号处理不能掩盖公式正文的 Pandoc 警告。"""
         source, template, output = make_fixture(self.directory, "")

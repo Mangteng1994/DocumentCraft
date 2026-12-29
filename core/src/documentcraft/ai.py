@@ -1,6 +1,8 @@
 """科研配图分析与 Copilot 对话的 AI 接口。凭据由 API 设置或官方 ChatGPT 授权管理。"""
 
 from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import BinaryIO
 from dataclasses import dataclass, field
 import json
 import os
@@ -121,66 +123,54 @@ def _api_target(settings: AISettings) -> tuple[str, str]:
     return endpoint, key
 
 
-def _api_analysis(settings: AISettings, instructions: str, report: str | list[dict]) -> str:
+@contextmanager
+def _completion(settings: AISettings, system: str, messages: list[dict], **options: object) -> Iterator[BinaryIO]:
+    """两个调用入口共用地址校验、禁止重定向和响应错误处理。"""
     endpoint, key = _api_target(settings)
-    request_data = {
+    payload = {
         "model": settings.model,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": instructions},
-            {"role": "user", "content": report},
-        ],
+        "messages": [{"role": "system", "content": system}, *messages],
+        **options,
     }
     request = Request(
-        endpoint + "/chat/completions", data=json.dumps(request_data).encode("utf-8"),
+        endpoint + "/chat/completions", data=json.dumps(payload).encode("utf-8"),
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
     try:
         with build_opener(NoRedirect()).open(request, timeout=180) as response:
-            result = json.load(response)
-        return result["choices"][0]["message"]["content"]
+            yield response
     except HTTPError as error:
         raise ConversionError(f"AI API 请求失败（HTTP {error.code}）。请检查地址、模型和访问权限。") from error
     except URLError as error:
         raise ConversionError("无法连接 AI API。请检查网络和接口地址。") from error
     except (ValueError, KeyError, IndexError, TypeError) as error:
         raise ConversionError("AI API 返回了无法识别的响应。") from error
+
+
+def _api_analysis(settings: AISettings, instructions: str, report: str | list[dict]) -> str:
+    messages = [{"role": "user", "content": report}]
+    with _completion(settings, instructions, messages, response_format={"type": "json_object"}) as response:
+        result = json.load(response)
+        return result["choices"][0]["message"]["content"]
 
 
 def _api_chat_stream(settings: AISettings, system: str, messages: list[dict]) -> Iterator[str]:
     """以 SSE 流式调用兼容 /chat/completions 的接口，逐段产出回答文字。"""
-    endpoint, key = _api_target(settings)
-    request_data = {
-        "model": settings.model,
-        "stream": True,
-        "messages": [{"role": "system", "content": system}, *messages],
-    }
-    request = Request(
-        endpoint + "/chat/completions", data=json.dumps(request_data).encode("utf-8"),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-    )
-    try:
-        with build_opener(NoRedirect()).open(request, timeout=180) as response:
-            for raw in response:
-                line = raw.decode("utf-8").strip()
-                if not line.startswith("data:"):
-                    continue
-                payload = line[5:].strip()
-                if payload == "[DONE]":
-                    return
-                event = json.loads(payload)
-                choices = event.get("choices") or []
-                if not choices:
-                    continue
-                text = (choices[0].get("delta") or {}).get("content")
-                if text:
-                    yield text
-    except HTTPError as error:
-        raise ConversionError(f"AI API 请求失败（HTTP {error.code}）。请检查地址、模型和访问权限。") from error
-    except URLError as error:
-        raise ConversionError("无法连接 AI API。请检查网络和接口地址。") from error
-    except (ValueError, KeyError, IndexError, TypeError) as error:
-        raise ConversionError("AI API 返回了无法识别的响应。") from error
+    with _completion(settings, system, messages, stream=True) as response:
+        for raw in response:
+            line = raw.decode("utf-8").strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                return
+            event = json.loads(payload)
+            choices = event.get("choices") or []
+            if not choices:
+                continue
+            text = (choices[0].get("delta") or {}).get("content")
+            if text:
+                yield text
 
 
 def stream_chat(settings: AISettings, system: str, messages: list[dict]) -> Iterator[str]:
@@ -204,6 +194,12 @@ def _repair_json(text: str) -> str:
     是逗号、冒号、右括号才当作字符串结束，否则当作文字中的引号补上转义（如 视频说明"正在做什么"）。
     只在整段解析失败后才调用，不改变正常返回的处理。
     """
+    # 每处只跳过紧邻的空白。复制整个剩余后缀会使长响应退化到平方时间。
+    def next_nonspace(position: int) -> int:
+        while position < len(text) and text[position].isspace():
+            position += 1
+        return position
+
     out: list[str] = []
     in_string = False
     index = 0
@@ -217,8 +213,8 @@ def _repair_json(text: str) -> str:
                 index += 2
                 continue
             if char == '"':
-                rest = text[index + 1:].lstrip()
-                if not rest or rest[0] in ',:}]':
+                end = next_nonspace(index + 1)
+                if end == size or text[end] in ',:}]':
                     in_string = False
                     out.append(char)
                 else:
@@ -231,9 +227,10 @@ def _repair_json(text: str) -> str:
         if char == '"':
             in_string = True
         elif char == ",":
-            rest = text[index + 1:].lstrip()
-            if rest and rest[0] in "}]":
-                index += 1
+            end = next_nonspace(index + 1)
+            if end < size and text[end] in "}]":
+                # 同时去掉尾逗号后的全角空格，不改变引号内部的字符。
+                index = end
                 continue
         out.append(char)
         index += 1
@@ -255,12 +252,13 @@ def _load_json_object(response: str) -> object:
         if start < 0 or end <= start:
             raise
         body = response[start:end + 1]
-        for candidate in (body, _repair_json(body)):
+        try:
+            return json.loads(body, strict=False)
+        except json.JSONDecodeError:
             try:
-                return json.loads(candidate, strict=False)
+                return json.loads(_repair_json(body), strict=False)
             except json.JSONDecodeError:
-                continue
-        raise first
+                raise first
 
 
 def _invalid_json_message(response: object, error: Exception | None = None) -> str:

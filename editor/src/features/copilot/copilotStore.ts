@@ -141,6 +141,7 @@ export const useCopilot = create<CopilotState>((set, get) => {
     currentRequest = request;
     try {
       await request.done;
+      await autosave();
     } catch (error) {
       const message = errorText(error);
       set((state) => ({
@@ -152,7 +153,6 @@ export const useCopilot = create<CopilotState>((set, get) => {
       }
       set({ streamingId: null });
     }
-    await autosave();
   };
 
   return {

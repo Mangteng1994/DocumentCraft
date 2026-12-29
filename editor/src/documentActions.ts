@@ -2,7 +2,7 @@
  * 打开工作区、切换文档、保存与批注读写。
  */
 
-import { ask, message, open } from "@tauri-apps/plugin-dialog";
+import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { writeText as writeClipboard } from "@tauri-apps/plugin-clipboard-manager";
 import {
   clipboardClear,
@@ -18,7 +18,8 @@ import {
   listTree,
   moveEntry,
   openPath,
-  readText,
+  readOriginal,
+  saveCopy,
   renameEntry,
   renameImageWithReferences,
   revealEntry,
@@ -233,6 +234,7 @@ export async function chooseFile(): Promise<void> {
 }
 
 /** 各页签的编辑现场，键为文档路径。当前页签的现场在切走时才写入。 */
+const originals = new Map<string, string>();
 const snapshots = new Map<string, DocumentSnapshot>();
 const pendingSaves = new Set<Promise<boolean>>();
 let openRequest = 0;
@@ -364,6 +366,11 @@ async function performImageRename(source: string, newStem: string): Promise<numb
   }
   // 后端持有文件句柄完成版本核对与回写，出现外部修改、重名或写入失败时不会留下部分更新。
   const renamed = await renameImageWithReferences(document, source, stem, changes);
+  for (const change of changes) {
+    if (originals.get(change.path) === change.original) {
+      originals.set(change.path, change.content);
+    }
+  }
   registerImageRename(source, renamed);
   // 扫描期间用户可能切换页签，因此在成功后读取最新的当前文档与现场。
   const current = useAppStore.getState();
@@ -457,7 +464,8 @@ export async function openDocument(path: string): Promise<boolean> {
     return true;
   }
   try {
-    const markdown = await readText(path);
+    const original = await readOriginal(path);
+    const markdown = original.replace(/^\uFEFF/, "");
     // 网络共享上的较早读取可能最后完成，不能覆盖用户最后选择的页签。
     const current = useAppStore.getState();
     if (request !== openRequest || (existing && !current.tabs.some((tab) => tab.path === path))) {
@@ -466,6 +474,7 @@ export async function openDocument(path: string): Promise<boolean> {
     rememberCurrent();
     setDocumentDirectory(parentDirectory(path));
     loadMarkdown(markdown, { reading: restoredReading.get(path) });
+    originals.set(path, original);
     restoredReading.delete(path);
     if (!existing) {
       store.openTab(path);
@@ -495,7 +504,7 @@ export async function refreshDocument(path: string): Promise<void> {
   }
 
   const request = openRequest;
-  const original = editor.state.doc;
+  const originalState = editor.state.doc;
   const isCurrent = () => request === openRequest && getEditor() === editor && useAppStore.getState().filePath === path;
   useAppStore.setState({ refreshingPath: path });
   try {
@@ -510,18 +519,20 @@ export async function refreshDocument(path: string): Promise<void> {
         return;
       }
     }
-    const markdown = await readText(path);
+    const original = await readOriginal(path);
+    const markdown = original.replace(/^\uFEFF/, "");
     if (!isCurrent()) {
       return;
     }
-    if (editor.state.doc !== original || editor.view.composing || useAppStore.getState().imageRenameRunning) {
+    if (editor.state.doc !== originalState || editor.view.composing || useAppStore.getState().imageRenameRunning) {
       await message("刷新期间文档发生变化，已保留当前内容。请重新刷新。", { title: "DocumentCraft", kind: "warning" });
       return;
     }
     const snapshot = snapshotDocument();
     const reading = snapshot ? { position: snapshot.state.selection.head, viewport: snapshot.viewport } : undefined;
     loadMarkdown(markdown, { reading, keepUnchanged: true });
-    if (editor.state.doc !== original) {
+    originals.set(path, original);
+    if (editor.state.doc !== originalState) {
       const { notes, activeNoteId } = useAppStore.getState();
       editor.view.dispatch(setAnnotationMeta(editor.state, { notes, activeId: activeNoteId }));
       useAppStore.setState((state) => ({ documentLoadVersion: state.documentLoadVersion + 1, commentRequest: null }));
@@ -559,6 +570,7 @@ export async function closeTab(path: string): Promise<boolean> {
   const store = useAppStore.getState();
   const index = store.tabs.findIndex((item) => item.path === path);
   const wasActive = store.filePath === path;
+  originals.delete(path);
   snapshots.delete(path);
   restoredReading.delete(path);
   store.removeTab(path);
@@ -623,7 +635,30 @@ async function saveCurrentDocument(): Promise<boolean> {
   const savedDocument = getEditor()?.state.doc;
   try {
     const markdown = currentMarkdown();
-    await writeText(path, markdown);
+    const expected = originals.get(path);
+    if (expected === undefined) {
+      throw new Error("缺少读取版本，请保留副本后重新打开。");
+    }
+    const content = expected.startsWith("\uFEFF") ? "\uFEFF" + markdown : markdown;
+    try {
+      await writeText(path, content, expected);
+    } catch (error) {
+      const copy = await ask(errorText(error) + "\n要将当前编辑内容另存为新文件吗？", {
+        title: "原稿未保存", okLabel: "另存副本", cancelLabel: "继续编辑",
+      });
+      if (copy) {
+        const destination = await save({ filters: [{ name: "Markdown", extensions: ["md"] }] });
+        if (destination) {
+          await saveCopy(destination, content);
+          store.setStatus("已另存副本，原页签仍保留未保存状态。");
+          return false;
+        }
+      }
+      throw error;
+    }
+    if (originals.get(path) === expected) {
+      originals.set(path, content);
+    }
     const current = useAppStore.getState();
     // 保存期间可能继续输入或切换页签，只将确实写入的那个版本标为已保存。
     if (current.filePath === path && getEditor()?.state.doc === savedDocument) {

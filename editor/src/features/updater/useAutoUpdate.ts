@@ -12,7 +12,7 @@ import { checkForUpdate, loadCurrentVersion } from "./updaterStore";
 
 export function useAutoUpdate(): void {
   const loaded = useSettings((state) => state.loaded);
-  const autoCheck = useSettings((state) => state.settings.update.autoCheck);
+  const autoCheck = useSettings((state) => !state.settings.update.offline && state.settings.update.autoCheck);
 
   useEffect(() => {
     void loadCurrentVersion();

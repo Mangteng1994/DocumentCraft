@@ -8,6 +8,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ROOT_FILES = {"README.md", "AGENTS.md", "FEATURE_LEDGER.md", ".gitignore"}
 ROOT_DIRS = {"core", "editor", "scripts", ".github"}
+SKILL_FILES = {
+    ".agents/skills/evidence-first-delivery/SKILL.md",
+    ".agents/skills/evidence-first-delivery/agents/openai.yaml",
+}
 OUTPUTS = ("editor/dist/", "editor/node_modules/", "editor/src-tauri/target/")
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -47,7 +51,7 @@ def main() -> int:
     for name in sorted(names):
         top, sep, _ = name.partition("/")
         allowed = top in ROOT_DIRS if sep else name in ROOT_FILES
-        if not allowed or name.startswith(OUTPUTS):
+        if not (allowed or name in SKILL_FILES) or name.startswith(OUTPUTS):
             errors.append(f"{name}: 禁止入库，请检查目录或忽略配置")
             continue
         path = ROOT / name

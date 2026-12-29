@@ -1,0 +1,158 @@
+name: Windows 持续交付
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
+  package:
+    needs: checks
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'push' && github.repository == 'Mangteng1994/DocumentCraft' && !github.event.deleted
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      candidate: ${{ steps.candidate.outputs.artifact-id }}
+      digest: ${{ steps.inspect.outputs.digest }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 检查版本、锁文件和 main 历史
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python core/tools/delivery.py preflight
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm --prefix editor ci
+      - run: python -m pip install -e "./core[build-exe]"
+      - run: choco install pandoc --version=3.10 -y --allow-downgrade
+      - run: choco install ffmpeg -y
+      - name: 打包转换组件，使用实际的 FFmpeg 程序
+        run: |
+          $binary = @(Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg\tools" -Recurse -File -Filter ffmpeg.exe)
+          if ($binary.Count -ne 1) { throw "Expected one FFmpeg binary" }
+          $ffmpeg = $binary[0].FullName
+          $info = & $ffmpeg -version
+          if ($LASTEXITCODE -or -not ($info -match '--enable-libx264')) { throw "Missing libx264" }
+          $license = Get-ChildItem $binary[0].Directory.Parent.FullName -File -Filter 'LICENSE*' | Select-Object -First 1
+          if (-not $license) { throw "Missing FFmpeg license" }
+          New-Item -ItemType Directory -Force out/release | Out-Null
+          @('https://community.chocolatey.org/packages/ffmpeg', 'https://ffmpeg.org/download.html',
+            'https://www.gyan.dev/ffmpeg/builds/', $info, (Get-Content $license.FullName -Raw)) |
+            Set-Content out/release/FFmpeg.txt -Encoding utf8
+          ./scripts/build-sidecar.ps1 -Python (Get-Command python.exe).Source -Pandoc 'C:\Program Files\Pandoc\pandoc.exe' -Ffmpeg $ffmpeg
+      - name: 创建未签名的 MSVC x64 候选包
+        run: ./scripts/bundle-editor.ps1 -Candidate
+      - name: 解包核对资源并用内置转换组件实际导出 Word
+        id: inspect
+        run: python core/tools/delivery.py inspect
+      - uses: actions/upload-artifact@v4
+        id: candidate
+        with:
+          name: windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/release/candidate/
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
+
+  sign:
+    needs: package
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 45
+    outputs:
+      signed: ${{ steps.signed.outputs.artifact-id }}
+      digest: ${{ steps.seal.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm --prefix editor ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.package.outputs.candidate }}
+          merge-multiple: true
+          path: out/release/candidate
+      - name: 核对候选包与构建提交
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DIGEST: ${{ needs.package.outputs.digest }}
+        run: python core/tools/delivery.py prepare
+      - name: 仅向 Tauri 签名进程提供更新密钥
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          INSTALLER: ${{ steps.prepare.outputs.installer }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "Missing release signing key" }
+          & ./editor/node_modules/.bin/tauri.cmd signer sign --app-version $env:VERSION $env:INSTALLER
+      - name: 记录签名并准备更新说明
+        run: python core/tools/delivery.py receipt
+      - name: 独立公钥验签、拒绝篡改并生成更新清单
+        run: |
+          $notes = Get-Content out/release/notes.md -Raw -Encoding utf8
+          ./scripts/publish-release.ps1 -DryRun -Notes $notes
+      - name: 核对更新地址和签名，封存发布文件
+        id: seal
+        run: python core/tools/delivery.py seal
+      - uses: actions/upload-artifact@v4
+        id: signed
+        with:
+          name: windows-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/release/signed/
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: documentcraft-stable
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.sign.outputs.signed }}
+          merge-multiple: true
+          path: out/release/signed
+      - name: 核对完整性、回读草稿资产并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DIGEST: ${{ needs.sign.outputs.digest }}
+        run: python core/tools/delivery.py publish
+      - name: 匿名下载公开更新清单和安装包并复核
+        run: python core/tools/delivery.py public

@@ -25,6 +25,7 @@ export function UpdateSettings() {
   const total = useUpdate((state) => state.total);
   const notice = useUpdate((state) => state.notice);
   const error = useUpdate((state) => state.error);
+  const offline = useSettings((state) => state.settings.update.offline);
   const autoCheck = useSettings((state) => state.settings.update.autoCheck);
   const autoDownload = useSettings((state) => state.settings.update.autoDownload);
   const lastCheckedAt = useSettings((state) => state.settings.update.lastCheckedAt);
@@ -74,6 +75,9 @@ export function UpdateSettings() {
         </SettingItem>
       )}
 
+      <SettingItem name="本地模式" description="阻止新的 AI 请求、更新检查、下载与更新日志请求。已启动的任务需手动停止。">
+        <Toggle label="本地模式" checked={offline} onChange={(value) => update("update", { offline: value })} />
+      </SettingItem>
       <SettingItem name="自动检查更新" description="启动时检查一次，之后每 6 小时检查一次。关闭后只能手动检查。">
         <Toggle label="自动检查更新" checked={autoCheck} onChange={(value) => update("update", { autoCheck: value })} />
       </SettingItem>

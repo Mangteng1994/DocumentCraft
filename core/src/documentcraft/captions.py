@@ -145,8 +145,14 @@ def _table_caption_after(blocks: list[dict], index: int, annotation_prefix: str 
 
 
 def normalize_captions(ast: bytes, *, annotation_prefix: str | None = None) -> bytes:
-    """识别相邻的图名与表名，交给 Pandoc 的 Figure 和 Table 节点。"""
+    """保留独立题注处理的 JSON 接口。"""
     document = json.loads(ast)
+    normalize_caption_tree(document, annotation_prefix=annotation_prefix)
+    return json.dumps(document, ensure_ascii=False).encode("utf-8")
+
+
+def normalize_caption_tree(document: dict, *, annotation_prefix: str | None = None) -> None:
+    """识别相邻的图名与表名，交给 Pandoc 的 Figure 和 Table 节点。"""
     # Pandoc 2.x 的隐式图片仍是 Image 段落，旧引擎无法读取 Figure 节点。
     supports_figure = document["pandoc-api-version"][:2] >= [1, 23]
     blocks = document["blocks"]
@@ -197,4 +203,3 @@ def normalize_captions(ast: bytes, *, annotation_prefix: str | None = None) -> b
         normalized.append(block)
         index += 1
     document["blocks"] = normalized
-    return json.dumps(document, ensure_ascii=False).encode("utf-8")

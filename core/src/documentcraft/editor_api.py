@@ -12,7 +12,7 @@ import stat
 from collections.abc import Callable
 from contextlib import closing
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PurePath
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -106,17 +106,20 @@ def _notes_database(root: Path) -> Path:
     return database
 
 
+def _readonly_uri(database: PurePath) -> str:
+    """让 SQLite 把 UNC 主机名保留在路径里，读取和备份都禁止创建或写入源库。"""
+    uri = database.as_uri()
+    if not uri.startswith("file:///"):
+        uri = "file:////" + uri.removeprefix("file://")
+    return uri + "?mode=ro"
+
+
 def _notes_in_folder(root: Path, source: Path) -> list[dict]:
     """只读打开指定目录的批注库，并按文档相对路径查找批注。"""
     database = _notes_database(root)
     if not database.is_file():
         return []
-    database_uri = database.as_uri()
-    # UNC 共享的服务器名必须保留在路径中。默认 SQLite 会拒绝 URI 中的远程主机名。
-    if not database_uri.startswith("file:///"):
-        share_path = database_uri.removeprefix("file://")
-        database_uri = f"file:////{share_path}"
-    with closing(sqlite3.connect(f"{database_uri}?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(_readonly_uri(database), uri=True)) as db:
         db.row_factory = sqlite3.Row
         table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='notes'")
         if table.fetchone() is None:
@@ -124,6 +127,44 @@ def _notes_in_folder(root: Path, source: Path) -> list[dict]:
         relative = source.relative_to(root).as_posix()
         rows = db.execute("SELECT * FROM notes WHERE path = ? ORDER BY id", (relative,))
         return [dict(row) for row in rows]
+
+
+def snapshot_update(payload: dict) -> dict:
+    """升级前在本机建立独立快照。SQLite 备份接口包含已提交的 WAL 内容。"""
+    import tempfile
+    import time
+
+    paths = payload.get("paths")
+    settings = payload.get("settings")
+    if not isinstance(paths, list) or not isinstance(settings, dict):
+        raise ConversionError("缺少升级备份参数。")
+    base = settings_path().parent / "upgrade-backups"
+    base.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(dir=base))
+    manifest = {}
+    deadline = time.monotonic() + 60
+
+    def progress(status, remaining, total):
+        if time.monotonic() > deadline:
+            raise ConversionError("备份超时，已停止安装。")
+
+    databases = set()
+    for path in paths:
+        for root in Path(path).resolve().parents:
+            database = _notes_database(root)
+            if database.is_file():
+                databases.add(database)
+    for index, database in enumerate(sorted(databases)):
+        name = f"notes-{index}.sqlite3"
+        with closing(sqlite3.connect(_readonly_uri(database), uri=True)) as source:
+            with closing(sqlite3.connect(folder / name)) as target:
+                source.backup(target, pages=128, progress=progress)
+                if target.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise ConversionError("批注备份未通过完整性检查。")
+        manifest[name] = str(database)
+    (folder / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return {"status": "ok", "folder": str(folder)}
 
 
 def stored_notes(source: Path) -> list[dict]:
@@ -562,6 +603,12 @@ def chat_stream(payload: dict, emit: Callable[[dict], None]) -> dict:
         raise ConversionError("最后一条消息必须来自用户。")
     if total > MAX_CHAT_CHARACTERS:
         raise ConversionError("附加的上下文过长，请减少附带的笔记或选区。")
-    for text in stream_chat(ai_settings(), system, cleaned):
+    settings = ai_settings()
+    approval = payload.get("connection")
+    if not isinstance(approval, dict) or approval.get("provider") != settings.provider:
+        raise ConversionError("缺少对话外发确认或连接已改变。")
+    if settings.provider == "api" and approval.get("endpoint") != settings.endpoint:
+        raise ConversionError("确认后接口地址已改变，请重新确认。")
+    for text in stream_chat(settings, system, cleaned):
         emit({"type": "delta", "text": text})
     return {"type": "done"}

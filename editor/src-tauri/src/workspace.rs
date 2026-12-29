@@ -1,6 +1,7 @@
 //! 工作区目录树与 Markdown 文件读写。
 
 use serde::Serialize;
+#[cfg(test)]
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -8,14 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use crate::extract::{decode_text_bytes, is_text_file, MAX_TEXT_FILE_BYTES, PAGE_BREAK};
-use crate::textindex::{fold_text, indexable, DocEntry, FileRec, IndexProgress, ScanResult, SearchIndex};
+use crate::extract::{is_markdown_file as is_markdown, decode_text_bytes, is_text_file, MAX_TEXT_FILE_BYTES, PAGE_BREAK};
+use crate::textindex::{fold_text, indexable, DocIndex, DocEntry, FileRec, IndexProgress, ScanResult, SearchIndex};
 
 /// 单个目录最多列出的条目数，防止误选磁盘根目录时界面卡死。
 const MAX_ENTRIES_PER_DIR: usize = 2000;
 /// 目录树最大深度。
 const MAX_DEPTH: usize = 16;
-const MARKDOWN_EXTENSIONS: [&str; 2] = ["md", "markdown"];
 
 /// 一次性读取整棵目录树的预算：条目数和时间任一用完就放弃，改用按需加载。
 /// 本地的普通工作区远低于这个预算，行为不变；网络共享上的大文件夹会超出。
@@ -70,16 +70,6 @@ impl TreeNode {
     }
 }
 
-fn is_markdown(path: &Path) -> bool {
-    let extension = path.extension().and_then(|value| value.to_str());
-    match extension {
-        Some(value) => {
-            let lower = value.to_ascii_lowercase();
-            MARKDOWN_EXTENSIONS.contains(&lower.as_str())
-        }
-        None => false,
-    }
-}
 
 /// 与 Python 端 `_ordinary_path` 一致：跳过符号链接和 Windows 目录联接，避免越出工作区。
 pub(crate) fn is_ordinary(metadata: &fs::Metadata) -> bool {
@@ -120,23 +110,30 @@ impl Budget {
 
     /// 记一条读取；预算用完后返回 false。
     fn spend(&mut self) -> bool {
-        if self.exceeded {
+        if self.exceeded || self.entries_left == 0 || Instant::now() >= self.deadline {
+            self.exceeded = true;
             return false;
         }
-        self.entries_left = self.entries_left.saturating_sub(1);
-        if self.entries_left == 0 || Instant::now() >= self.deadline {
-            self.exceeded = true;
-        }
-        !self.exceeded
+        self.entries_left -= 1;
+        true
     }
 }
 
-/// 读取目录下的一层子项，不递归。文件夹原样列出（子项未读取），文件按 show_all 与 Markdown 规则过滤。
-/// 逐项用 `DirEntry::metadata`：Windows 上它直接取目录枚举时带回的属性，不需要再访问一次文件系统，
-/// 在网络共享上比逐个 `symlink_metadata` 快得多。
 fn read_level(path: &Path, show_all: bool) -> Result<TreeNode, String> {
-    let entries = fs::read_dir(path).map_err(|error| format!("无法读取 {}：{error}", path.to_string_lossy()))?;
+    read_directory(path, 0, show_all, None)
+}
+
+fn read_dir_node(path: &Path, depth: usize, show_all: bool, budget: &mut Budget) -> Option<TreeNode> {
+    read_directory(path, depth, show_all, Some(budget)).ok()
+}
+
+/// 两种加载方式使用相同的隐藏项过滤、目录上限和排序。传入预算才递归，超限时回退到单层读取。
+fn read_directory(path: &Path, depth: usize, show_all: bool, mut budget: Option<&mut Budget>) -> Result<TreeNode, String> {
     let mut node = TreeNode::directory(path);
+    if depth >= MAX_DEPTH {
+        return Ok(node);
+    }
+    let entries = fs::read_dir(path).map_err(|error| format!("无法读取 {}：{error}", path.to_string_lossy()))?;
     let mut directories = Vec::new();
     let mut files = Vec::new();
     for (index, entry) in entries.flatten().enumerate() {
@@ -144,8 +141,11 @@ fn read_level(path: &Path, show_all: bool) -> Result<TreeNode, String> {
             node.truncated = true;
             break;
         }
+        if budget.as_deref_mut().is_some_and(|b| !b.spend()) {
+            return Err("目录树读取超出预算".into());
+        }
+        // Windows 直接复用目录枚举提供的属性，避免共享目录上逐个文件往返。
         let entry_name = entry.file_name().to_string_lossy().into_owned();
-        // 隐藏目录（含 .documentcraft 批注库、.git）不进入目录树。
         if entry_name.starts_with('.') {
             continue;
         }
@@ -157,73 +157,29 @@ fn read_level(path: &Path, show_all: bool) -> Result<TreeNode, String> {
         }
         let entry_path = entry.path();
         if metadata.is_dir() {
-            let mut directory = TreeNode::directory(&entry_path);
-            directory.modified = modified_millis(&metadata);
-            directories.push(directory);
+            let mut child = if let Some(active) = budget.as_deref_mut() {
+                match read_directory(&entry_path, depth + 1, show_all, Some(active)) {
+                    Err(error) if active.exceeded => return Err(error),
+                    Err(_) => continue,
+                    // 保留刚新建的空文件夹。按需加载时暂不知道子目录内容，全部保留。
+                    Ok(child) if show_all || !child.children.is_empty() || is_empty_dir(&entry_path) => child,
+                    Ok(_) => continue,
+                }
+            } else {
+                TreeNode::directory(&entry_path)
+            };
+            child.modified = modified_millis(&metadata);
+            directories.push(child);
         } else if show_all || is_markdown(&entry_path) {
             files.push(TreeNode::file(entry_name, &entry_path, modified_millis(&metadata)));
         }
     }
-    directories.sort_by_key(|item| item.name.to_lowercase());
-    files.sort_by_key(|item| item.name.to_lowercase());
+    directories.sort_by_cached_key(|item| item.name.to_lowercase());
+    files.sort_by_cached_key(|item| item.name.to_lowercase());
     node.children.extend(directories);
     node.children.extend(files);
     node.loaded = true;
     Ok(node)
-}
-
-/// 递归读取整棵子树，只保留含 Markdown 的文件夹（`show_all` 时全部保留）。预算用完返回 None。
-fn read_dir_node(path: &Path, depth: usize, show_all: bool, budget: &mut Budget) -> Option<TreeNode> {
-    if budget.exceeded {
-        return None;
-    }
-    let mut node = TreeNode::directory(path);
-    if depth >= MAX_DEPTH {
-        return Some(node);
-    }
-    let entries = fs::read_dir(path).ok()?;
-    let mut directories = Vec::new();
-    let mut files = Vec::new();
-    for (index, entry) in entries.flatten().enumerate() {
-        if index >= MAX_ENTRIES_PER_DIR {
-            node.truncated = true;
-            break;
-        }
-        if !budget.spend() {
-            return None;
-        }
-        let entry_name = entry.file_name().to_string_lossy().into_owned();
-        if entry_name.starts_with('.') {
-            continue;
-        }
-        let Ok(metadata) = entry.metadata() else {
-            continue;
-        };
-        if !is_ordinary(&metadata) {
-            continue;
-        }
-        let entry_path = entry.path();
-        if metadata.is_dir() {
-            if let Some(mut child) = read_dir_node(&entry_path, depth + 1, show_all, budget) {
-                child.modified = modified_millis(&metadata);
-                // 默认只保留包含 Markdown 的目录，目录树聚焦于可阅读的文档。完全空的目录也保留，
-                // 否则刚新建的文件夹会立刻从目录树消失；显示全部文件时所有目录都保留。
-                if show_all || !child.children.is_empty() || is_empty_dir(&entry_path) {
-                    directories.push(child);
-                }
-            } else if budget.exceeded {
-                return None;
-            }
-        } else if show_all || is_markdown(&entry_path) {
-            files.push(TreeNode::file(entry_name, &entry_path, modified_millis(&metadata)));
-        }
-    }
-    directories.sort_by_key(|item| item.name.to_lowercase());
-    files.sort_by_key(|item| item.name.to_lowercase());
-    node.children.extend(directories);
-    node.children.extend(files);
-    node.loaded = depth < MAX_DEPTH;
-    Some(node)
 }
 
 /// 列出工作区目录树。预算内能读完时，默认只包含 Markdown 文件和含 Markdown 的目录（`show_all` 为真时
@@ -278,42 +234,95 @@ fn read_markdown_file(path: &str) -> Result<String, String> {
     Ok(text)
 }
 
-/// 保存 Markdown。先写同目录临时文件再替换，避免写到一半时源文件损坏。
+/// 正文保留读取时的精确版本（包括 BOM），用于保存时核对。
 #[tauri::command]
-pub fn write_text(path: String, content: String) -> Result<(), String> {
-    let target = PathBuf::from(&path);
+pub async fn read_original(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = Path::new(&path);
+        if !is_markdown(file) {
+            return Err("只能打开 Markdown 原稿。".to_string());
+        }
+        let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
+        let assets = file.parent().ok_or("缺少文档目录")?.join("assets");
+        // 不向 WebView 开放整块磁盘。仅允许已打开文档的资源目录。
+        if !assets.exists() || fs::symlink_metadata(&assets).is_ok_and(|m| is_ordinary(&m)) {
+            app.asset_protocol_scope().allow_directory(assets, true).map_err(|e| e.to_string())?;
+        }
+        Ok(text)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// 只发布新副本，不接受覆盖已有路径。
+#[tauri::command]
+pub fn save_copy(path: String, content: String) -> Result<(), String> {
+    let file = Path::new(&path);
+    if !is_markdown(file) {
+        return Err("请选择 Markdown 文件名。".into());
+    }
+    let folder = file.parent().ok_or("缺少目标目录")?;
+    let mut staged = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
+    staged.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+    staged.as_file().sync_all().map_err(|e| e.to_string())?;
+    staged.persist_noclobber(file).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 正文提交必须携带原始版本。对话历史等独立生成的文件不经过编辑器。
+#[tauri::command]
+pub fn write_text(path: String, content: String, expected: Option<String>) -> Result<(), String> {
+    let target = PathBuf::from(path);
     if !is_markdown(&target) {
-        return Err("只能保存 Markdown 文件。".to_string());
+        return Err("只能保存 Markdown 文件。".into());
     }
     if let Ok(metadata) = fs::symlink_metadata(&target) {
-        if !is_ordinary(&metadata) {
-            return Err("目标是链接，已拒绝写入。".to_string());
+        if !metadata.is_file() || !is_ordinary(&metadata) {
+            return Err("拒绝替换链接或非普通文件。".into());
         }
     }
-    let directory = target
-        .parent()
-        .ok_or_else(|| "保存路径缺少目录。".to_string())?;
-    let file_name = target
-        .file_name()
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let staged = directory.join(format!(".{file_name}.documentcraft-save"));
-    let write_result = (|| -> std::io::Result<()> {
-        let mut file = fs::File::create(&staged)?;
-        file.write_all(content.as_bytes())?;
-        file.sync_all()?;
+    let directory = target.parent().ok_or("保存路径缺少目录。")?;
+    let result = (|| -> std::io::Result<()> {
+        use std::io::Read;
+        let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+        staged.write_all(content.as_bytes())?;
+        #[cfg(test)]
+        if std::env::var("DC_STOP").as_deref() == Ok("full") {
+            return Err(std::io::Error::from_raw_os_error(112));
+        }
+        staged.as_file().sync_all()?;
+        // Windows 替换前必须关闭原件。用独立排他锁覆盖校验和替换，进程退出自动清理。
+        let mut lock = fs::OpenOptions::new();
+        lock.write(true).create_new(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            lock.share_mode(0).custom_flags(0x04000000); // FILE_FLAG_DELETE_ON_CLOSE
+        }
+        let lock_path = directory.join(format!(".{}.dc-lock", target.file_name().unwrap().to_string_lossy()));
+        let _lock = lock.open(&lock_path)?;
+        #[cfg(not(windows))]
+        let _cleanup = tempfile::TempPath::try_from_path(&lock_path)?;
+        if let Some(original) = expected {
+            let mut options = fs::OpenOptions::new();
+            options.read(true).write(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                options.share_mode(4);
+            }
+            let mut file = options.open(&target)?;
+            let mut actual = Vec::new();
+            file.read_to_end(&mut actual)?;
+            if actual != original.as_bytes() {
+                return Err(std::io::Error::other("磁盘原稿已改变，已保留双方内容。请先另存副本再刷新。"));
+            }
+            drop(file);
+        }
+        staged.persist(&target).map_err(|e| e.error)?;
+
         Ok(())
     })();
-    if let Err(error) = write_result {
-        let _ = fs::remove_file(&staged);
-        return Err(format!("保存失败：{error}"));
-    }
-    // Windows 上 rename 可以替换已有文件（MoveFileEx + REPLACE_EXISTING）。
-    if let Err(error) = fs::rename(&staged, &target) {
-        let _ = fs::remove_file(&staged);
-        return Err(format!("保存失败：{error}"));
-    }
-    Ok(())
+    result.map_err(|e| format!("保存失败，未覆盖原稿：{e}"))
 }
 
 /// 创建目录（含上级目录），供 Copilot 保存对话和命令文件使用。
@@ -386,9 +395,6 @@ const MAX_MATCHES_PER_FILE: usize = 50;
 /// 匹配前后保留的上下文字符数。
 const SNIPPET_BEFORE: usize = 30;
 const SNIPPET_AFTER: usize = 60;
-/// 在文档正文中截取上下文时，向命中位置前后查找行边界的最大字节数。中文每字 3 字节，
-/// 60 个字符约 180 字节，留有余量；限制窗口是为了避免 PDF 中的超长行拖慢截取。
-const SNIPPET_WINDOW_BYTES: usize = 240;
 /// 搜索范围：全部（文件名 + 正文）、只搜文件名、只搜正文。
 #[derive(Clone, Copy, PartialEq)]
 enum SearchMode {
@@ -480,7 +486,6 @@ impl SearchResult {
     }
 }
 
-type DocIndex = HashMap<String, Arc<DocEntry>>;
 
 /// 一次搜索用到的索引与工作区状态。
 struct SearchContext<'a> {
@@ -493,45 +498,12 @@ struct SearchContext<'a> {
     large: bool,
 }
 
-/// 逐字符小写，保证小写后的字符序号与原文一一对应，便于截取上下文。
-fn lower_chars(text: &str) -> Vec<char> {
-    text.chars()
-        .map(|ch| ch.to_lowercase().next().unwrap_or(ch))
-        .collect()
-}
-
-/// 返回 needle 在 haystack 中所有不重叠出现的起始字符序号。
-fn find_all(haystack: &[char], needle: &[char]) -> Vec<usize> {
-    let mut starts = Vec::new();
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return starts;
+/// 普通文本沿用逐字符取首个小写字符的规则，不能用可能扩展字符的整串小写。
+fn lower_text(value: &str) -> String {
+    if value.is_ascii() {
+        return value.to_ascii_lowercase();
     }
-    let mut index = 0;
-    while index + needle.len() <= haystack.len() {
-        if haystack[index..index + needle.len()] == *needle {
-            starts.push(index);
-            index += needle.len();
-        } else {
-            index += 1;
-        }
-    }
-    starts
-}
-
-fn snippet(chars: &[char], start: usize, length: usize) -> (String, String, String) {
-    let from = start.saturating_sub(SNIPPET_BEFORE);
-    let end = start + length;
-    let to = (end + SNIPPET_AFTER).min(chars.len());
-    let mut before: String = chars[from..start].iter().collect();
-    let hit: String = chars[start..end].iter().collect();
-    let mut after: String = chars[end..to].iter().collect();
-    if from > 0 {
-        before.insert(0, '…');
-    }
-    if to < chars.len() {
-        after.push('…');
-    }
-    (before.trim_start().to_string(), hit, after.trim_end().to_string())
+    value.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect()
 }
 
 /// 一次扫描最多收集的文件数。网络共享上的大工作区可能有几十万个文件，超出后列表标记为不完整。
@@ -566,14 +538,16 @@ fn modified_millis(metadata: &fs::Metadata) -> u64 {
 
 /// 收集工作区内的全部文件，规则与目录树一致：跳过隐藏文件和目录、链接和目录联接。
 /// 文件大小和修改时间取自目录枚举（`DirEntry::metadata`），不为每个文件再访问一次文件系统。
-/// `deadline` 到期或文件数达到 `max_files` 时提前结束；`on_progress` 每发现 500 个文件调用一次。
+/// `deadline` 到期或文件数超过 `max_files` 时提前结束；`on_progress` 每发现 500 个文件调用一次。
 fn walk_files(root: &Path, max_files: usize, deadline: Option<Instant>, on_progress: &dyn Fn(usize)) -> WalkOutcome {
     let mut files = Vec::new();
     let mut complete = true;
-    walk_directory(root, 0, max_files, deadline, on_progress, &mut files, &mut complete);
+    let finished = walk_directory(root, 0, max_files, deadline, on_progress, &mut files, &mut complete);
+    complete &= finished;
     WalkOutcome { files, complete }
 }
 
+/// 返回是否可以继续扫描兄弟目录。局部遗漏只影响完整性，不中断其他目录。
 fn walk_directory(
     path: &Path,
     depth: usize,
@@ -582,19 +556,28 @@ fn walk_directory(
     on_progress: &dyn Fn(usize),
     files: &mut Vec<FileRec>,
     complete: &mut bool,
-) {
-    if !*complete || depth >= MAX_DEPTH {
-        return;
+) -> bool {
+    let expired = || deadline.is_some_and(|limit| Instant::now() >= limit);
+    if expired() {
+        return false;
     }
-    if files.len() >= max_files || deadline.is_some_and(|limit| Instant::now() >= limit) {
+    if depth >= MAX_DEPTH {
         *complete = false;
-        return;
+        return true;
     }
     let Ok(entries) = fs::read_dir(path) else {
-        return;
+        *complete = false;
+        return true;
     };
     let mut children: Vec<(PathBuf, fs::Metadata)> = Vec::new();
-    for (index, entry) in entries.flatten().enumerate() {
+    for (index, entry) in entries.enumerate() {
+        if expired() {
+            return false;
+        }
+        let Ok(entry) = entry else {
+            *complete = false;
+            continue;
+        };
         if index >= MAX_SCAN_ENTRIES_PER_DIR {
             // 单个文件夹条目多到读不完：后面的文件搜不到，必须让界面知道列表不完整。
             *complete = false;
@@ -605,6 +588,7 @@ fn walk_directory(
             continue;
         }
         let Ok(metadata) = entry.metadata() else {
+            *complete = false;
             continue;
         };
         if !is_ordinary(&metadata) {
@@ -615,21 +599,20 @@ fn walk_directory(
     children.sort_by_key(|(child, _)| child.to_string_lossy().to_lowercase());
     for (child, metadata) in children {
         if metadata.is_dir() {
-            walk_directory(&child, depth + 1, max_files, deadline, on_progress, files, complete);
-            if !*complete {
-                return;
+            if !walk_directory(&child, depth + 1, max_files, deadline, on_progress, files, complete) {
+                return false;
             }
             continue;
+        }
+        if files.len() >= max_files || expired() {
+            return false;
         }
         files.push(FileRec { path: child, size: metadata.len(), mtime: modified_millis(&metadata) });
         if files.len() % 500 == 0 {
             on_progress(files.len());
         }
-        if files.len() >= max_files {
-            *complete = false;
-            return;
-        }
     }
+    true
 }
 
 /// 读取纯文本文件的内容，自动识别 UTF-8、GBK 等编码。过大或编码无法识别时返回 None，此时该文件只能按文件名匹配。
@@ -645,33 +628,24 @@ fn read_searchable_text(path: &Path) -> Option<String> {
     decode_text_bytes(&bytes)
 }
 
-fn floor_boundary(text: &str, mut index: usize) -> usize {
-    while index > 0 && !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
-}
-
-fn ceil_boundary(text: &str, mut index: usize) -> usize {
-    while index < text.len() && !text.is_char_boundary(index) {
-        index += 1;
-    }
-    index
-}
-
-/// 按字符数截取命中位置前后的上下文，超出时加省略号。
-fn snippet_parts(before: &str, hit: &str, after: &str) -> (String, String, String) {
-    let before_count = before.chars().count();
-    let skipped = before_count.saturating_sub(SNIPPET_BEFORE);
-    let mut shown_before: String = before.chars().skip(skipped).collect();
-    if skipped > 0 {
-        shown_before.insert(0, '…');
-    }
-    let mut shown_after: String = after.chars().take(SNIPPET_AFTER).collect();
-    if after.chars().count() > SNIPPET_AFTER {
-        shown_after.push('…');
-    }
-    (shown_before.trim_start().to_string(), hit.to_string(), shown_after.trim_end().to_string())
+/// 每侧至多检查上限加一个字符，额外的字符用来区分换行与截断。不要假设汉字或表情的字节长度。
+fn snippet_parts(before: &str, hit: &str, after: &str, indexed: bool) -> (String, String, String) {
+    let boundary = |c| indexed && (c == '\n' || c == PAGE_BREAK);
+    let left = before.char_indices().rev().enumerate()
+        .find(|(n, (_, c))| *n == SNIPPET_BEFORE || boundary(*c));
+    let right = after.char_indices().enumerate()
+        .find(|(n, (_, c))| *n == SNIPPET_AFTER || boundary(*c));
+    let prefix = match left {
+        Some((_, (i, c))) if !boundary(c) => format!("…{}", &before[i + c.len_utf8()..]),
+        Some((_, (i, c))) => before[i + c.len_utf8()..].trim_start().to_owned(),
+        None => before.trim_start().to_owned(),
+    };
+    let suffix = match right {
+        Some((_, (i, c))) if !boundary(c) => format!("{}…", &after[..i]),
+        Some((_, (i, _))) => after[..i].trim_end().to_owned(),
+        None => after.trim_end().to_owned(),
+    };
+    (prefix, hit.to_owned(), suffix)
 }
 
 /// 在已索引的文档正文中查找 needle（已折叠大小写）。位置按文档类型给出页、段或行。
@@ -683,7 +657,6 @@ fn search_document(entry: &DocEntry, needle: &str, budget: usize) -> (Vec<Search
     let mut newlines = 0;
     let mut pages = 0;
     let text = entry.text.as_str();
-    let is_break = |character: char| character == '\n' || character == PAGE_BREAK;
     for (occurrence, (start, _)) in entry.lower.match_indices(needle).enumerate() {
         if matches.len() >= limit {
             more = true;
@@ -699,115 +672,105 @@ fn search_document(entry: &DocEntry, needle: &str, budget: usize) -> (Vec<Search
         }
         counted_to = start;
         let end = start + needle.len();
-        let window_start = floor_boundary(text, start.saturating_sub(SNIPPET_WINDOW_BYTES));
-        let line_start = match text[window_start..start].rfind(is_break) {
-            Some(index) => window_start + index + 1,
-            None => window_start,
-        };
-        let window_end = ceil_boundary(text, (end + SNIPPET_WINDOW_BYTES).min(text.len()));
-        let line_end = match text[end..window_end].find(is_break) {
-            Some(index) => end + index,
-            None => window_end,
-        };
-        let (before, hit, after) = snippet_parts(&text[line_start..start], &text[start..end], &text[end..line_end]);
+        let (before, hit, after) = snippet_parts(&text[..start], &text[start..end], &text[end..], true);
         matches.push(SearchMatch { line: 0, occurrence, locator: entry.kind.locator(newlines, pages), before, hit, after });
     }
     (matches, more)
 }
 
-/// 在纯文本中按行查找，返回匹配和是否超出单文件上限。
-fn search_plain_text(text: &str, needle: &[char], budget: usize) -> (Vec<SearchMatch>, bool) {
+/// 逐行查找。只在命中后定位原文，按字符而非折叠后的字节偏移截取。
+fn search_plain_text(text: &str, needle: &str, budget: usize) -> (Vec<SearchMatch>, bool) {
     let limit = budget.min(MAX_MATCHES_PER_FILE);
     let mut matches = Vec::new();
-    let mut occurrence = 0;
-    let mut more = false;
+    if needle.is_empty() {
+        return (matches, false);
+    }
+    let length = needle.chars().count();
     for (index, line) in text.lines().enumerate() {
-        let original: Vec<char> = line.chars().collect();
-        let lowered = lower_chars(line);
-        for start in find_all(&lowered, needle) {
-            if matches.len() >= limit {
-                more = true;
-                break;
+        let lowered = lower_text(line);
+        let mut consumed = 0;
+        let mut original = line.chars();
+        for (start, _) in lowered.match_indices(needle) {
+            if matches.len() == limit {
+                return (matches, true);
             }
-            let (before, hit, after) = snippet(&original, start, needle.len());
-            matches.push(SearchMatch { line: index + 1, occurrence, locator: (index + 1).to_string(), before, hit, after });
-            occurrence += 1;
-        }
-        if more {
-            break;
+            let gap = lowered[consumed..start].chars().count();
+            if gap > 0 {
+                original.nth(gap - 1);
+            }
+            let from = line.len() - original.as_str().len();
+            original.nth(length - 1);
+            let end = line.len() - original.as_str().len();
+            consumed = start + needle.len();
+            let (before, hit, after) = snippet_parts(&line[..from], &line[from..end], &line[end..], false);
+            matches.push(SearchMatch {
+                line: index + 1, occurrence: matches.len(), locator: (index + 1).to_string(), before, hit, after,
+            });
         }
     }
-    (matches, more)
+    (matches, false)
 }
 
-fn search_file(path: &Path, needle: &[char], folded: &str, mode: SearchMode, context: &SearchContext, budget: usize) -> Option<SearchFile> {
-    let name = path.file_name()?.to_string_lossy().into_owned();
-    let name_match = mode.matches_names() && !find_all(&lower_chars(&name), needle).is_empty();
-    let mut matches = Vec::new();
-    let mut more = false;
-    if mode.matches_content() {
-        let key = path.to_string_lossy();
-        if let Some(entry) = context.docs.get(key.as_ref()) {
-            (matches, more) = search_document(entry, folded, budget);
-        } else if !context.large {
-            if let Some(text) = read_searchable_text(path) {
-                (matches, more) = search_plain_text(&text, needle, budget);
-            }
-        }
-    }
-    if !name_match && matches.is_empty() {
-        return None;
-    }
-    Some(SearchFile {
-        path: path.to_string_lossy().into_owned(),
-        name,
-        name_match,
-        matches,
-        more,
-    })
-}
-
-/// 统计文档正文索引对当前工作区的覆盖情况。
-fn document_stats(files: &[FileRec], context: &SearchContext) -> DocStats {
-    let mut stats = DocStats { running: context.indexing, deferred: context.deferred, ..DocStats::default() };
-    for rec in files {
-        if indexable(rec, context.large).is_none() {
-            continue;
-        }
-        stats.total += 1;
-        let key = rec.path.to_string_lossy();
-        if let Some(entry) = context.docs.get(key.as_ref()) {
-            stats.indexed += 1;
-            if entry.error.is_some() {
-                stats.failed += 1;
-            } else if entry.text.trim().is_empty() {
-                stats.no_text += 1;
-            }
-        }
-    }
-    stats
-}
-
-/// 在给定的文件列表中搜索。
+/// 一个文件只查询一次快照。即使已达到命中上限，仍需统计剩余的索引覆盖情况。
 fn search_files(files: &[FileRec], query: &str, mode: SearchMode, context: &SearchContext) -> SearchResult {
     let trimmed = query.trim();
-    let needle = lower_chars(trimmed);
+    let needle = lower_text(trimmed);
     let folded = fold_text(trimmed);
-    let mut truncated = false;
-    let mut found = Vec::new();
-    let mut total = 0;
+    let mut result = SearchResult::empty();
+    result.file_count = files.len();
+    result.large = context.large;
+    if mode.matches_content() {
+        result.docs.running = context.indexing;
+        result.docs.deferred = context.deferred;
+    }
+    let mut remaining = MAX_SEARCH_MATCHES;
     for rec in files {
-        if total >= MAX_SEARCH_MATCHES {
-            truncated = true;
-            break;
+        let path = &rec.path;
+        let mut entry = None;
+        if mode.matches_content() {
+            entry = context.docs.get(path.to_string_lossy().as_ref());
+            if indexable(rec, context.large).is_some() {
+                result.docs.total += 1;
+                if let Some(doc) = entry {
+                    result.docs.indexed += 1;
+                    if doc.error.is_some() {
+                        result.docs.failed += 1;
+                    } else if doc.text.trim().is_empty() {
+                        result.docs.no_text += 1;
+                    }
+                }
+            }
         }
-        if let Some(file) = search_file(&rec.path, &needle, &folded, mode, context, MAX_SEARCH_MATCHES - total) {
-            total += file.matches.len();
-            found.push(file);
+        if remaining == 0 {
+            result.truncated = true;
+            continue;
+        }
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        let name = name.to_string_lossy();
+        let name_match = mode.matches_names() && !needle.is_empty() && lower_text(&name).contains(&needle);
+        let (matches, more) = if let Some(doc) = entry {
+            search_document(doc, &folded, remaining)
+        } else if mode.matches_content() && !context.large {
+            read_searchable_text(path)
+                .map(|text| search_plain_text(&text, &needle, remaining))
+                .unwrap_or_default()
+        } else {
+            (Vec::new(), false)
+        };
+        if name_match || !matches.is_empty() {
+            remaining -= matches.len();
+            result.files.push(SearchFile {
+                path: path.to_string_lossy().into_owned(),
+                name: name.into_owned(),
+                name_match,
+                matches,
+                more,
+            });
         }
     }
-    let stats = if mode.matches_content() { document_stats(files, context) } else { DocStats::default() };
-    SearchResult { files: found, truncated, scan_incomplete: false, docs: stats, needs_scan: false, large: context.large, file_count: files.len(), scan_age_seconds: 0 }
+    result
 }
 
 /// 现场遍历工作区后搜索，仅供测试使用；正式路径见 `search_workspace`。
@@ -1064,7 +1027,7 @@ mod tests {
         }
         let mut docs: DocIndex = HashMap::new();
         let mut add = |path: &Path, kind: crate::extract::DocKind, text: &str, error: Option<&str>| {
-            let entry = DocEntry { kind, lower: fold_text(text), text: text.to_string(), error: error.map(str::to_string) };
+            let entry = DocEntry { size: 0, mtime: 0, kind, lower: fold_text(text), text: text.to_string(), error: error.map(str::to_string) };
             docs.insert(path.to_string_lossy().into_owned(), Arc::new(entry));
         };
         // PDF：第 1 页没有关键词，第 2 页有两处；大写英文也要能搜到。
@@ -1233,6 +1196,28 @@ mod tests {
     }
 
     #[test]
+    fn scan_properties() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        for count in 1..=12 {
+            fs::write(root.join(format!("{count:02}.md")), "x").unwrap();
+            for limit in 1..=count + 1 {
+                let result = walk_files(root, limit, None, &|_| {});
+                assert_eq!(result.files.len(), count.min(limit));
+                assert_eq!(result.complete, count <= limit);
+            }
+        }
+        // 受限子树不能让后续可读目录消失，也不能报告完整。
+        let deep = root.join("00").join("d/".repeat(MAX_DEPTH));
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("hidden.md"), "x").unwrap();
+        let partial = walk_files(root, 100, None, &|_| {});
+        assert!(!partial.complete);
+        assert_eq!(partial.files.len(), 12);
+        assert!(!walk_files(&root.join("absent"), 100, None, &|_| {}).complete);
+    }
+
+    #[test]
     fn file_walk_stops_at_the_cap_and_the_deadline() {
         let root = scratch("walk");
         for index in 0..5 {
@@ -1271,7 +1256,7 @@ mod tests {
         // 手动建立索引后，Markdown 从索引里查，位置按行；txt 仍然搜不到正文。
         let mut docs: DocIndex = HashMap::new();
         let text = "第一行\n流速 0.5\n";
-        let entry = DocEntry { kind: crate::extract::DocKind::Text, lower: fold_text(text), text: text.to_string(), error: None };
+        let entry = DocEntry { size: 0, mtime: 0, kind: crate::extract::DocKind::Text, lower: fold_text(text), text: text.to_string(), error: None };
         docs.insert(note.to_string_lossy().into_owned(), Arc::new(entry));
         let indexed_context = SearchContext { docs: &docs, indexing: false, deferred: false, large: true };
         let found = search_files(&walked, "流速", SearchMode::Text, &indexed_context);
@@ -1312,7 +1297,7 @@ mod tests {
         let path = root.join("文档.md").to_string_lossy().into_owned();
         fs::write(&path, "\u{feff}旧内容\r\n").unwrap();
         assert_eq!(read_markdown_file(&path).unwrap(), "旧内容\r\n");
-        write_text(path.clone(), "# 新内容\r\n".to_string()).unwrap();
+        write_text(path.clone(), "# 新内容\r\n".to_string(), None).unwrap();
         assert_eq!(read_markdown_file(&path).unwrap(), "# 新内容\r\n");
         let leftovers: Vec<_> = fs::read_dir(&root)
             .unwrap()
@@ -1321,7 +1306,11 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty());
         let other = root.join("a.txt").to_string_lossy().into_owned();
-        assert!(write_text(other, "x".to_string()).is_err());
+        assert!(write_text(other, "x".to_string(), None).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/search.rs"]
+mod search_checks;
