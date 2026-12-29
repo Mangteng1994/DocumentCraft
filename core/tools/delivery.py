@@ -130,6 +130,15 @@ def _checksums(folder: Path, create: bool = False) -> None:
         _require(data.encode("utf-8") == manifest.read_bytes(), "交付文件与清单不符")
 
 
+def _nsis_editor_sha(binary: bytes) -> str:
+    """Tauri 在打包时将唯一的安装类型改为 NSS，完成后恢复构建目录里的原文件。"""
+    marker = b"__TAURI_BUNDLE_TYPE_VAR_"
+    _require(binary.count(marker) == 1, "编辑器安装类型标记缺失或不唯一")
+    expected = binary.replace(marker + b"UNK", marker + b"NSS", 1)
+    _require(marker + b"NSS" in expected, "编辑器安装类型不是 NSIS")
+    return hashlib.sha256(expected).hexdigest()
+
+
 def _inspect() -> None:
     """从 NSIS 内取出真正交付的资源和程序，使用内置 Pandoc 转换合成编号公式。"""
     installer = BUNDLE / EXE
@@ -141,7 +150,11 @@ def _inspect() -> None:
     editor, = unpack.rglob("documentcraft-editor.exe")
     sidecar = editor.with_name("DocumentCraft-cli.exe")
     template = editor.with_name("builtin-template.docx")
-    _require(_sha(editor) == _sha(BUILD / editor.name), "安装包中的编辑器不匹配")
+    expected = _nsis_editor_sha((BUILD / editor.name).read_bytes())
+    actual = _sha(editor)
+    _require(actual == expected, f"安装包中的编辑器不匹配，预期 {expected}，实际 {actual}")
+    receipt["editorSHA256"] = actual.upper()
+    record.write_text(json.dumps(receipt, indent=2), encoding="ascii")
     _require(_sha(sidecar) == receipt["sidecarSHA256"].lower(), "安装包中的转换组件不匹配")
     _require(_sha(template) == receipt["templateSHA256"].lower(), "安装包中的模板不匹配")
     sample = RELEASE / "sample.md"

@@ -1,5 +1,6 @@
 """CD 保护条件。使用临时文件和模拟的 GitHub CLI，不接触密钥和网络。"""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,22 @@ if sys.version_info >= (3, 11):
 
 @unittest.skipUnless(sys.version_info >= (3, 11), "CD 使用 Python 3.12 的标准库")
 class ReleaseTests(unittest.TestCase):
+    def test_nsis_editor_identity(self):
+        """仅构建目录的唯一 UNK 可变成 NSS，安装包须逐字节等于推导的结果。"""
+        prefix = b"__TAURI_BUNDLE_TYPE_VAR_"
+        original = b"header" + prefix + b"UNKpayload"
+        packed = b"header" + prefix + b"NSSpayload"
+        expected = cd._nsis_editor_sha(original)
+        self.assertEqual(expected, hashlib.sha256(packed).hexdigest())
+        self.assertEqual(expected, cd._nsis_editor_sha(packed))
+        for offset in range(len(packed)):
+            changed = bytearray(packed)
+            changed[offset] ^= 1
+            self.assertNotEqual(expected, hashlib.sha256(changed).hexdigest())
+        for invalid in [b"", original + original, prefix + b"MSI"]:
+            with self.assertRaises(RuntimeError):
+                cd._nsis_editor_sha(invalid)
+
     def test_stable_tags(self):
         """只允许规范的三段数字，按数字比较而非字符串。"""
         self.assertGreater(cd._semver("v0.4.10"), cd._semver("v0.4.9"))

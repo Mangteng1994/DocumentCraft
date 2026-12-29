@@ -6,7 +6,9 @@
 
 ## Must
 
-**0.4.10 交付（DC-038，Must，发布准备中）** 同步桌面版本为 0.4.10，推送 main 与新版本标签。正式版须能匿名获取同一安装包与更新清单，公钥验签通过。保留 0.4.9 和原有签名体系，安装和 WPS 版面另行验收。
+**0.4.11 交付（DC-038，Must，发布准备中）** 正式版须能匿名获取同一安装包与更新清单，公钥验签通过。保留 0.4.9 和原有签名体系，安装和 WPS 版面另行验收。
+
+**0.4.10 交付（DC-038，未发布）** [标签构建](https://github.com/Mangteng1994/DocumentCraft/actions/runs/52481301559) 在解包校验阶段停止，未签名、未发布。Tauri 为 NSIS 写入唯一的 NSS 标记，随后恢复构建文件中的 UNK。保留标签和失败记录，后续版本仅对构建文件做该处转换后核对完整哈希。
 
 **DC-038 Windows 持续交付（Must，已实现，未测试）** [工作流](.github/workflows/release.yml) 调用同提交 CI，手动运行仅生成试用包，主分支历史中的新版本标签才进入签名发布。由 scripts/bundle-editor.ps1、scripts/publish-release.ps1 与 core/tools/delivery.py 处理候选包、解包转换、签名复验、草稿回读和公开下载复核。版本、提交或摘要不符须阻断发布。已回读 GitHub 的 release 环境，仅允许 v* 标签。尚未上传密钥或发布。core/tests/test_cd.py、云端工作流与安装升级未测试。见 [发布说明](README.md#github-actions-持续交付)。
 
