@@ -1,0 +1,40 @@
+name: Windows 正式版安装与升级验收
+on:
+  workflow_dispatch:
+    inputs:
+      sha256:
+        description: 已核对的当前正式版安装包 SHA-256
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [clean, upgrade]
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+      EXPECTED_SHA: ${{ inputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm --prefix editor ci --ignore-scripts
+      - name: 安装公开发行包并通过桌面界面验收
+        env:
+          DC_RUNNER: ${{ runner.environment }}
+        run: node editor/tools/verify-windows.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-${{ matrix.scenario }}
+          path: out/release/acceptance/*.png
+          if-no-files-found: warn
