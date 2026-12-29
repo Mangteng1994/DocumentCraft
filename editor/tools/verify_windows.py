@@ -7,12 +7,14 @@ import re
 import subprocess
 import time
 import winreg
+import win32gui
 from pathlib import Path
 from urllib.request import urlopen, urlretrieve
 
 from PIL import ImageGrab
 from pywinauto import Desktop
 from pywinauto.controls.uiawrapper import UIAWrapper
+from pywinauto.uia_defines import NoPatternInterfaceError
 import psutil
 
 OUT = Path("out/release/acceptance")
@@ -53,6 +55,9 @@ def _window(exe: Path, previous: int = 0) -> UIAWrapper:
             if pid != previous and Path(psutil.Process(pid).exe()) == exe:
                 print("窗口", pid, exe)
                 win.set_focus()
+                # 临时桌面的任务栏会遮住未最大化窗口的底部按钮。
+                win32gui.ShowWindow(win.handle, 3)
+                time.sleep(1)
                 return win
     raise TimeoutError("未找到预期的编辑器进程和窗口")
 
@@ -82,10 +87,19 @@ def _find(win: UIAWrapper, name: str, timeout: int = 30) -> UIAWrapper:
     raise TimeoutError(name)
 
 
+def _activate(item: UIAWrapper) -> None:
+    """按控件语义激活按钮，避免 WebView2 切换按钮缺少 Invoke 接口。"""
+    print("激活", item.element_info.name, item.rectangle())
+    try:
+        item.iface_legacy_iaccessible.DoDefaultAction()
+    except (AttributeError, ValueError, NoPatternInterfaceError):
+        item.click_input()
+    time.sleep(0.5)
+
+
 def _settings(win: UIAWrapper, version: str) -> None:
-    # WebView2 的切换按钮没有统一的 Invoke 接口，使用与用户一致的鼠标点击。
-    _find(win, "设置").click_input()
-    _find(win, "关于与更新").click_input()
+    _activate(_find(win, "设置"))
+    _activate(_find(win, "关于与更新"))
     _find(win, "v" + version)
 
 
@@ -117,25 +131,28 @@ def main() -> None:
     app = subprocess.Popen([exe])
     win = _window(exe)
     assert win.process_id() == app.pid
-    _settings(win, initial)
     if upgrade:
         # 不触发检查和下载，等待旧版默认自动更新到达已验签的待安装状态。
-        _find(win, f"新版本 v{VERSION}", 90)
-        ready = _find(win, "重启并安装", 240)
+        badge = _find(win, f"新版本 v{VERSION} 已下载，点此安装", 240)
+        _capture(win, "downloaded")
+        _activate(badge)
+        _find(win, "v" + initial)
+        _find(win, f"新版本 v{VERSION}")
+        ready = _find(win, "重启并安装")
         _capture(win, "ready")
-        ready.click_input()
+        _activate(ready)
         app.wait(timeout=60)
         win = _window(exe, previous=app.pid)
         assert _installed(VERSION) == folder
-        _settings(win, VERSION)
+    _settings(win, VERSION)
     _verify(exe, receipt["editorSHA256"])
     _verify(folder / "DocumentCraft-cli.exe", receipt["sidecarSHA256"])
     _verify(folder / "builtin-template.docx", receipt["templateSHA256"])
-    _find(win, "检查更新").click_input()
+    _activate(_find(win, "检查更新"))
     _find(win, "本地模式已阻止联网。")
     _capture(win, "offline")
-    _find(win, "本地模式").click_input()
-    _find(win, "检查更新").click_input()
+    _activate(_find(win, "本地模式"))
+    _activate(_find(win, "检查更新"))
     _find(win, "当前已是最新版本。", 60)
     _capture(win, "current")
 
