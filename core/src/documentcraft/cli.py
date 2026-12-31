@@ -12,7 +12,7 @@ from .converter import convert
 from .templates import ConversionError
 
 # sidecar 子命令始终输出 JSON。md-to-word 为兼容既有脚本，仅在 --json 时输出 JSON。
-EDITOR_COMMANDS = {"notes", "share", "illustrate", "assistant", "ai", "chat", "compress", "notes-serve"}
+EDITOR_COMMANDS = {"notes", "share", "illustrate", "assistant", "ai", "chat", "compress", "notes-serve", "to-markdown"}
 
 
 def _read_payload() -> dict:
@@ -73,6 +73,8 @@ def _build_parser() -> argparse.ArgumentParser:
     # 流式输出：进度行 {"type": "start|file|progress|file_done"}，最后一行为汇总。选项从标准输入读取。
     compress = commands.add_parser("compress", help="压缩 pptx、docx、xlsx 内嵌的视频与图片，分辨率不变")
     compress.add_argument("--source", required=True, type=Path, help="源 Office 文档")
+    markdown = commands.add_parser("to-markdown", help="用 MarkItDown 在原目录生成 Markdown 副本")
+    markdown.add_argument("--source", required=True, type=Path, help="本地 Office、PDF 或 HTML 文件")
     return parser
 
 
@@ -115,6 +117,10 @@ def _run_editor_command(args: argparse.Namespace) -> dict:
     """执行阅读编辑器 sidecar 子命令。"""
     if args.command == "chat":
         return editor_api.chat_stream(_read_payload(), _print_json)
+    if args.command == "to-markdown":
+        from .markdown_import import import_markdown
+
+        return {"status": "ok", "output": str(import_markdown(args.source))}
     if args.command == "compress":
         return media_compress.compress_office_media(args.source, _read_payload(), _print_json)
     if args.command == "notes":

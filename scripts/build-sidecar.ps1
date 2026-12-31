@@ -41,6 +41,17 @@ $figureSkill = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\core\src\
 # does not collect, and the EXE then fails at startup with "DLL load failed". Bundle it explicitly.
 # Keep this file ASCII: Windows PowerShell 5.1 reads BOM-less UTF-8 as the ANSI code page.
 $basePrefix = & $pythonExe -c 'import sys; print(sys.base_prefix)'
+$condaBin = Join-Path $basePrefix 'Library\bin'
+$runtimeArgs = @()
+if (Test-Path -LiteralPath $condaBin) {
+    # Conda virtual environments may not inherit the base interpreter's DLL search path.
+    foreach ($dll in 'libbz2.dll', 'libssl-3-x64.dll', 'libcrypto-3-x64.dll', 'ffi.dll', 'libexpat.dll', 'liblzma.dll') {
+        $runtimeDll = Join-Path $condaBin $dll
+        if (Test-Path -LiteralPath $runtimeDll) {
+            $runtimeArgs += @('--add-binary', "${runtimeDll}:.")
+        }
+    }
+}
 $sqliteCandidates = @(
     (Join-Path $basePrefix 'DLLs\sqlite3.dll'),
     (Join-Path $basePrefix 'Library\bin\sqlite3.dll')
@@ -73,6 +84,14 @@ try {
         '--name', 'DocumentCraft-cli', '--distpath', $Output,
         '--paths', 'core\src', '--specpath', 'out\pyinstaller', '--workpath', 'out\pyinstaller',
         '--collect-data', 'docx', '--collect-data', 'docxcompose', '--collect-data', 'babel',
+        # Include dynamically loaded spreadsheet engines, styles and PDF character maps.
+        '--hidden-import', 'openpyxl', '--hidden-import', 'xlrd',
+        '--collect-data', 'mammoth', '--collect-data', 'pdfminer', '--collect-data', 'pptx',
+        '--collect-all', 'magika', '--recursive-copy-metadata', 'markitdown',
+        '--add-data', "$PSScriptRoot\..\core\licenses\MarkItDown-LICENSE.txt:licenses",
+        '--copy-metadata', 'mammoth', '--copy-metadata', 'python-pptx',
+        '--copy-metadata', 'pdfminer.six', '--copy-metadata', 'pdfplumber',
+        '--copy-metadata', 'pandas', '--copy-metadata', 'openpyxl', '--copy-metadata', 'xlrd',
         '--add-data', "${figureSkill}:documentcraft",
         '--add-binary', "${pandocExe}:engine", '--add-data', "${copyright}:engine", '--add-data', "${copying}:engine",
         '--add-binary', "${sqliteDll}:.",
@@ -82,7 +101,7 @@ try {
     )
     # The entry script must stay the last argument, so ffmpeg options are spliced in before it.
     $entryScript = $buildArgs[-1]
-    $optionArgs = $buildArgs[0..($buildArgs.Count - 2)] + $ffmpegArgs
+    $optionArgs = $buildArgs[0..($buildArgs.Count - 2)] + $ffmpegArgs + $runtimeArgs
     & $pythonExe -m PyInstaller @optionArgs $entryScript
     if ($LASTEXITCODE -ne 0) {
         throw "EXE build failed with exit code $LASTEXITCODE."

@@ -11,6 +11,7 @@ import {
   copyEntry,
   createFolder,
   createMarkdown,
+  docflow,
   requestNotes,
   errorText,
   imageRenameDocuments,
@@ -83,6 +84,28 @@ export async function createNote(directory: string, name: string): Promise<strin
   } catch (error) {
     store.setStatus(errorText(error));
     return null;
+  }
+}
+
+const importing = new Set<string>();
+
+/** 在原目录生成独立副本，转换期间切换工作区后不再打开旧工作区的文件。 */
+export async function importMarkdown(source: string): Promise<void> {
+  const { workspace, setStatus } = useAppStore.getState();
+  if (!workspace || importing.has(source)) return;
+  importing.add(source);
+  setStatus(`正在将「${fileName(source)}」转换为 Markdown…`);
+  try {
+    const { output } = await docflow<{ output: string }>(["to-markdown", "--source", source]);
+    if (useAppStore.getState().workspace !== workspace) return;
+    await refreshTree();
+    if (useAppStore.getState().workspace === workspace && await openDocument(output)) {
+      setStatus(`已生成「${fileName(output)}」`);
+    }
+  } catch (error) {
+    setStatus(`转换「${fileName(source)}」失败：${errorText(error)}`);
+  } finally {
+    importing.delete(source);
   }
 }
 

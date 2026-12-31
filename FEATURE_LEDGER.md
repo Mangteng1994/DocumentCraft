@@ -6,6 +6,8 @@
 
 ## Must
 
+**DC-092 本地导入 Markdown（Must，已实现，源码验收通过）**　在显示所有文件时，右键单个 DOCX、PDF、PPTX、XLS、XLSX、HTML 或 HTM 可用 MarkItDown 本地转换。成功后在原目录新建同名 Markdown，重名递增编号，刷新文件树并打开结果。失败给出原因，不改原件或已有文件。暂不含批量转换和 Copilot 附件。实现见 `markdown_import.py`、`cli.py`、`TreeContextMenu.tsx`、`documentActions.ts` 和 `scripts/build-sidecar.ps1`。公式保护见 `word_math.py`。首次直接转换因下括号处理异常丢失 40 个公式。修正后七种扩展名样本均保留关键内容和原件，20 组行内与独立公式共 40 个经编辑器保存重读无丢失，KaTeX 字符和指定结构标签比对通过。两个回归用例通过。安装包回读检查见 `core/tools/delivery.py`，待 CI/CD 执行。未验证扫描件、MathType 或完整桌面交互。
+
 **0.4.13（DC-001、038、063，Must，已发布并验收）** [交付](https://github.com/Mangteng1994/DocumentCraft/actions/runs/52514825035) 对应 a593408。Python 42 项通过，Rust 11 项通过、2 项忽略，Edge 54 组通过。[Windows 验收](https://github.com/Mangteng1994/DocumentCraft/actions/runs/52518162609) 通过全新安装及 0.4.12 允许联网并启用自动检查和下载后升级重启。正式包内置组件导出 269 页样稿，383 条公式逐条与 Pandoc 单独转换的数学结构、属性和文本一致，49 个编号在 WPS 导出的 PDF 右侧各定位一次。签名覆盖 Tauri 更新，未签 Authenticode。
 
 **DC-001 编号矩阵（Must，核心与 WPS 样稿已验收，0.4.13 已发布）** 0.4.12 误拒 338 字符的四行矩阵。equations.py 按列估算并局部调整宽矩阵字号。原稿预检、整稿导出通过，383 条公式与独立 Pandoc 对照的数学节点与文本一致，49 个编号顺序一致。WPS 12 第 173 页的 4-17 等号、矩阵与编号同行，16 格和 12 个上标核对通过。test_conversion.py 增加编号矩阵回归，保留超长单行拒绝。核心 42 项通过。其他模板、Word 桌面排版未验收。

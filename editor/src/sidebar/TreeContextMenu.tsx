@@ -14,6 +14,7 @@ import {
   copyEntryToClipboard,
   copyPathText,
   deleteEntry,
+  importMarkdown,
   pasteEntry,
   readPasteSource,
   revealInExplorer,
@@ -66,6 +67,9 @@ export function TreeContextMenu({ menu, rootPath, onRename, onPasted, onClose }:
   };
 
   const entries: MenuEntry[] = [];
+  if (node && !node.is_dir && /\.(docx|pptx|xlsx?|pdf|html?)$/i.test(node.name)) {
+    entries.push({ label: "转换为 Markdown", run: () => void importMarkdown(node.path) }, "separator");
+  }
   if (node) {
     entries.push({ label: "复制", run: () => void copyEntryToClipboard(node.path, "copy") });
     entries.push({ label: "剪切", run: () => void copyEntryToClipboard(node.path, "cut") });

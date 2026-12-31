@@ -168,13 +168,22 @@ def _inspect() -> None:
         body = ElementTree.fromstring(docx.read("word/document.xml"))
     text = "".join(body.itertext())
     _require(len(body.findall(".//{*}oMath")) == 1 and "(5-4)" in text and "DocumentCraft" in text, "转换结果不完整")
+    # 使用解包后的组件回读原生公式，同时验证同名 Markdown 不被覆盖。
+    original = _sha(sample)
+    imported = subprocess.run([str(sidecar), "to-markdown", "--source", str(output.resolve())],
+                              check=True, timeout=180, stdout=subprocess.PIPE, encoding="utf-8")
+    converted = Path(json.loads(imported.stdout.splitlines()[-1])["output"])
+    _require(converted == sample.resolve().with_name("sample (1).md") and _sha(sample) == original,
+             "导入没有保护同名文件")
+    markdown = "".join(converted.read_text(encoding="utf-8").split())
+    _require("DocumentCraft" in markdown and "x^{2}+y^{2}=z^{2}" in markdown, "安装包回读 Word 公式失败")
     CANDIDATE.mkdir()
     for path in [installer, record, RELEASE / "FFmpeg.txt"]:
         shutil.copyfile(path, CANDIDATE / path.name)
     _checksums(CANDIDATE, create=True)
     _summary(f"### Windows x64 候选包 {TAG}\n\n提交 `{receipt['commit']}`\n\n"
              f"安装包 `{EXE}`\n\nSHA-256 `{receipt['installerSHA256']}`\n\n"
-             "安装包资源哈希和内置转换组件的编号公式导出已核对。")
+             "安装包资源哈希、编号公式导出、Word 公式回读和重名保护已核对。")
 
 
 def _prepare() -> None:
