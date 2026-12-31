@@ -54,6 +54,8 @@ DocumentCraft 用于在本地文件夹中阅读、编辑和检索科研资料。
 
 ### 查看文件树
 
+导入 Word、PowerPoint、XLSX 和 HTML 时，可提取的嵌入图片保存在生成的 Markdown 旁的 `assets/` 目录，正文通过相对路径引用。移动文档时请一起移动该目录。XLSX 的图片和旧 XLS 的 BIFF 位图排在对应工作表后。PDF 图片按页归组，页界不明时附在文末。Word 浮动图片按锚点插入，Windows 下可解码的 WMF、EMF 另存 PNG 预览。外部图片链接不会自动下载。旧版生成的文件如果只剩 `data:image/png;base64...` 占位文字，请从原文档重新转换。
+
 要把文档转成可编辑的 Markdown，请在「设置 → 文件」开启「显示所有文件」，右键单个 DOCX、PDF、PPTX、XLS、XLSX、HTML 或 HTM 文件，选择「转换为 Markdown」。转换在本机完成，成功后自动打开同目录的副本。例如已有 `报告.md` 时，`报告.docx` 会生成 `报告 (1).md`。原件不变。扫描件请先做文字识别，复杂表格、图片和公式请对照原文核对。
 
 默认只显示 Markdown 文件和含 Markdown 的文件夹。打开「设置 → 文件 → 显示所有文件」，可查看 Word、Excel、PowerPoint、PDF 等文件以及空文件夹；隐藏目录仍不显示。点击非 Markdown 文件，会使用系统默认应用打开。程序和脚本不会直接运行。

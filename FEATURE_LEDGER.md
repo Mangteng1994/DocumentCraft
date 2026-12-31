@@ -6,6 +6,8 @@
 
 ## Must
 
+**DC-092 导入嵌入图片（Must，已实现，源码验收通过）**　图片保存到 Markdown 同级的 `assets/`，正文相对路径引用。相同内容复用，重名不覆盖，外链不下载。实现见 `markdown_import.py`、`import_images.py`，安装包回读检查见 `delivery.py`。七种扩展名合成样本的 20 处图片像素一致，原件不变。DOCX、PPTX、XLSX、HTML、HTM 的 16 处图片字节一致，PDF 图片按页、XLS 的 BIFF 位图按工作表转为 PNG。Word 8 处图片和前后文字顺序在编辑器解析、保存及重读后保持一致，40 个公式渲染及结构比对通过。Windows 图元文件保留原件并生成 PNG 预览，已核对 WMF，未实测 EMF。五项导入回归通过。未验证所有旧 XLS 图形对象、PDF 页面排版或浮动图片精确坐标。
+
 **DC-092 本地导入 Markdown（Must，已实现，源码验收通过）**　在显示所有文件时，右键单个 DOCX、PDF、PPTX、XLS、XLSX、HTML 或 HTM 可用 MarkItDown 本地转换。成功后在原目录新建同名 Markdown，重名递增编号，刷新文件树并打开结果。失败给出原因，不改原件或已有文件。暂不含批量转换和 Copilot 附件。实现见 `markdown_import.py`、`cli.py`、`TreeContextMenu.tsx`、`documentActions.ts` 和 `scripts/build-sidecar.ps1`。公式保护见 `word_math.py`。首次直接转换因下括号处理异常丢失 40 个公式。修正后七种扩展名样本均保留关键内容和原件，20 组行内与独立公式共 40 个经编辑器保存重读无丢失，KaTeX 字符和指定结构标签比对通过。两个回归用例通过。安装包回读检查见 `core/tools/delivery.py`，待 CI/CD 执行。未验证扫描件、MathType 或完整桌面交互。
 
 **0.4.13（DC-001、038、063，Must，已发布并验收）** [交付](https://github.com/Mangteng1994/DocumentCraft/actions/runs/52514825035) 对应 a593408。Python 42 项通过，Rust 11 项通过、2 项忽略，Edge 54 组通过。[Windows 验收](https://github.com/Mangteng1994/DocumentCraft/actions/runs/52518162609) 通过全新安装及 0.4.12 允许联网并启用自动检查和下载后升级重启。正式包内置组件导出 269 页样稿，383 条公式逐条与 Pandoc 单独转换的数学结构、属性和文本一致，49 个编号在 WPS 导出的 PDF 右侧各定位一次。签名覆盖 Tauri 更新，未签 Authenticode。

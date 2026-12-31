@@ -1,6 +1,7 @@
 """Windows CD 的跨任务校验和 GitHub Release 交付入口。仅使用 Python 3.12 标准库。"""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -159,7 +160,11 @@ def _inspect() -> None:
     _require(_sha(template) == receipt["templateSHA256"].lower(), "安装包中的模板不匹配")
     sample = RELEASE / "sample.md"
     output = RELEASE / "sample.docx"
-    sample.write_text("DocumentCraft\n\n$$x^2+y^2=z^2\\tag{5-4}$$\n", encoding="utf-8")
+    picture = RELEASE / "probe.png"
+    picture.write_bytes(base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNkYPjPQA3ARBVTGEYNIgaMBjZhMBpGhMHgCyMA1j8BH9wczesAAAAASUVORK5CYII="
+    ))
+    sample.write_text("DocumentCraft\n\n![](probe.png)\n\nAfterImage\n\n$$x^2+y^2=z^2\\tag{5-4}$$\n", encoding="utf-8")
     result = subprocess.run([str(sidecar), "md-to-word", "--input", str(sample.resolve()), "--output", str(output.resolve()),
                              "--template", str(template.resolve()), "--template-mode", "style"],
                             check=True, timeout=180, stdout=subprocess.PIPE, encoding="utf-8")
@@ -177,13 +182,15 @@ def _inspect() -> None:
              "导入没有保护同名文件")
     markdown = "".join(converted.read_text(encoding="utf-8").split())
     _require("DocumentCraft" in markdown and "x^{2}+y^{2}=z^{2}" in markdown, "安装包回读 Word 公式失败")
+    image = re.search(r"DocumentCraft!\[[^\]]*\]\((assets/image-[a-f0-9]+\.png)\)AfterImage", markdown)
+    _require(image is not None and _sha(converted.parent / image[1]) == _sha(picture), "安装包回读 Word 图片位置或内容不符")
     CANDIDATE.mkdir()
     for path in [installer, record, RELEASE / "FFmpeg.txt"]:
         shutil.copyfile(path, CANDIDATE / path.name)
     _checksums(CANDIDATE, create=True)
     _summary(f"### Windows x64 候选包 {TAG}\n\n提交 `{receipt['commit']}`\n\n"
              f"安装包 `{EXE}`\n\nSHA-256 `{receipt['installerSHA256']}`\n\n"
-             "安装包资源哈希、编号公式导出、Word 公式回读和重名保护已核对。")
+             "安装包资源哈希、编号公式导出、Word 图文顺序、图片哈希、公式回读和重名保护已核对。")
 
 
 def _prepare() -> None:
